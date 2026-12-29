@@ -34,6 +34,12 @@ final class LumiSnapAppTests: XCTestCase {
         let leftItem = items.first(where: { ($0.representedObject as? SnapAction) == .leftHalf })
         XCTAssertNotNil(leftItem)
         XCTAssertFalse(leftItem?.keyEquivalent.isEmpty ?? true, "Snap menu items must bind native keyEquivalent")
+
+        // Verify Phase 2 submenus (Custom Layouts & Workspaces) exist
+        let hasCustomSubmenu = items.contains(where: { $0.submenu != nil && ($0.title.contains("自定义布局") || $0.title.contains("Custom Layouts")) })
+        let hasWorkspacesSubmenu = items.contains(where: { $0.submenu != nil && ($0.title.contains("工作区") || $0.title.contains("Workspaces")) })
+        XCTAssertTrue(hasCustomSubmenu, "Status menu must expose Custom Layouts submenu")
+        XCTAssertTrue(hasWorkspacesSubmenu, "Status menu must expose Workspaces submenu")
     }
 
     func testSettingsWindowAllPanesLayoutInLightAndDark() {
@@ -79,5 +85,23 @@ final class LumiSnapAppTests: XCTestCase {
         XCTAssertTrue(overlay.isVisible)
         overlay.hide(animated: false)
         XCTAssertFalse(overlay.isVisible)
+
+        // Custom layout grid overlay on negative-X display
+        let leftDisplay = DisplayDescriptor(
+            id: 2,
+            frame: CGRect(x: -2048, y: 0, width: 2048, height: 1152),
+            visibleFrame: CGRect(x: -2048, y: 0, width: 2048, height: 1127)
+        )
+        let template = CustomLayoutTemplate.builtInPresets()[2]
+        overlay.showCustomGrid(
+            template: template,
+            hoveredZoneID: template.zones[1].id,
+            on: leftDisplay,
+            primaryHeight: 1152,
+            gaps: GapConfiguration(outerPadding: 8, innerGap: 8)
+        )
+        XCTAssertTrue(overlay.isGridVisible)
+        overlay.hideAll(animated: false)
+        XCTAssertFalse(overlay.isGridVisible)
     }
 }

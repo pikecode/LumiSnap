@@ -8,7 +8,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     public let statusMenu = NSMenu()
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
-        // Single-instance guard: prevent duplicate menu bar icons and hotkey conflicts
         if let bundleID = Bundle.main.bundleIdentifier {
             let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
                 .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
@@ -25,17 +24,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             }
         }
 
-        // Sync language preference on launch
         L10n.currentLanguage = AppSettingsStore.shared.appLanguage
 
-        // Menu-bar accessory app with implicit mainMenu for Edit/Window shortcuts
         NSApp.setActivationPolicy(.accessory)
         setupMainMenu()
         setupStatusBar()
         setupHotkeys()
         DragSnapMonitor.shared.start()
 
-        // Launch status toast
         let failed = GlobalHotkeyManager.shared.failedActions
         if !PermissionManager.hasAccessibilityPermission {
             FloatingHUDToast.show(
@@ -76,7 +72,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
 
-        // Edit Menu (native ⌘C/V/X/A/Z/⇧⌘Z in text inputs across all windows)
+        // Edit Menu (native ⌘C/V/X/A/Z/⇧⌘Z across all text fields)
         let editItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
         editMenu.addItem(withTitle: L10n.tr("撤销", "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
@@ -91,7 +87,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         editItem.submenu = editMenu
         mainMenu.addItem(editItem)
 
-        // Window Menu (native ⌘W close & ⌘M minimize on titled windows)
+        // Window Menu (native ⌘W / ⌘M)
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: L10n.tr("关闭窗口", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -163,7 +159,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     public func rebuildMenu() {
         let menu = statusMenu
         menu.removeAllItems()
-        menu.minimumWidth = 248
+        menu.minimumWidth = 256
+        let store = AppSettingsStore.shared
 
         if !PermissionManager.hasAccessibilityPermission {
             menu.addItem(.sectionHeader(title: L10n.tr("权限提醒", "Permission Required")))
@@ -190,7 +187,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
         menu.addItem(.separator())
 
-        // Section 2: More Layouts Submenus
+        // Section 2: More Layouts & Custom Layouts
         menu.addItem(.sectionHeader(title: L10n.tr("更多布局", "More Layouts")))
 
         let quartersItem = makeUtilityMenuItem(title: L10n.tr("四分屏", "Quarters"), symbol: "square.grid.2x2")
@@ -211,6 +208,75 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         displaysItem.submenu = displaysSub
         menu.addItem(displaysItem)
 
+        // Custom Layouts submenu
+        let customItem = makeUtilityMenuItem(title: L10n.tr("自定义布局", "Custom Layouts"), symbol: "square.grid.3x2")
+        let customSub = NSMenu()
+        if let active = store.activeCustomLayout {
+            customSub.addItem(.sectionHeader(title: active.name))
+            for zone in active.zones {
+                let zItem = NSMenuItem(title: "\(zone.name)  (\(zone.percentageSummary))", action: #selector(triggerCustomZoneFromMenu(_:)), keyEquivalent: "")
+                zItem.target = self
+                zItem.representedObject = zone
+                zItem.image = menuIcon("rectangle.inset.filled")
+                if let combo = zone.shortcut, !combo.menuKeyEquivalent.isEmpty {
+                    zItem.keyEquivalent = combo.menuKeyEquivalent
+                    zItem.keyEquivalentModifierMask = combo.menuModifierMask
+                }
+                customSub.addItem(zItem)
+            }
+            customSub.addItem(.separator())
+        }
+        customSub.addItem(.sectionHeader(title: L10n.tr("切换拖拽网格模板", "Switch Drag Grid Template")))
+        for template in store.customLayouts {
+            let tItem = NSMenuItem(title: template.name, action: #selector(selectActiveCustomLayoutFromMenu(_:)), keyEquivalent: "")
+            tItem.target = self
+            tItem.representedObject = template.id
+            tItem.state = (template.id == store.activeCustomLayout?.id) ? .on : .off
+            customSub.addItem(tItem)
+        }
+        customSub.addItem(.separator())
+        customSub.addItem(makeUtilityMenuItem(
+            title: L10n.tr("编辑自定义布局…", "Edit Custom Layouts…"),
+            symbol: "slider.horizontal.3",
+            action: #selector(openCustomLayoutsSettings)
+        ))
+        customItem.submenu = customSub
+        menu.addItem(customItem)
+
+        // Workspaces submenu
+        let wsTitle = store.workspaces.isEmpty
+            ? L10n.tr("工作区布局", "Workspaces")
+            : L10n.tr("工作区布局 (\(store.workspaces.count))", "Workspaces (\(store.workspaces.count))")
+        let wsItem = makeUtilityMenuItem(title: wsTitle, symbol: "macwindow.on.rectangle")
+        let wsSub = NSMenu()
+        if !store.workspaces.isEmpty {
+            wsSub.addItem(.sectionHeader(title: L10n.tr("一键应用工作区", "Apply Workspace")))
+            for ws in store.workspaces {
+                let item = NSMenuItem(title: ws.name, action: #selector(triggerWorkspaceFromMenu(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = ws
+                item.image = menuIcon(ws.symbolName)
+                if let combo = ws.shortcut, !combo.menuKeyEquivalent.isEmpty {
+                    item.keyEquivalent = combo.menuKeyEquivalent
+                    item.keyEquivalentModifierMask = combo.menuModifierMask
+                }
+                wsSub.addItem(item)
+            }
+            wsSub.addItem(.separator())
+        }
+        wsSub.addItem(makeUtilityMenuItem(
+            title: L10n.tr("从当前桌面创建工作区…", "Capture Current Desktop…"),
+            symbol: "plus.rectangle.on.rectangle",
+            action: #selector(captureDesktopWorkspaceAction)
+        ))
+        wsSub.addItem(makeUtilityMenuItem(
+            title: L10n.tr("管理工作区…", "Manage Workspaces…"),
+            symbol: "gearshape",
+            action: #selector(openWorkspacesSettings)
+        ))
+        wsItem.submenu = wsSub
+        menu.addItem(wsItem)
+
         menu.addItem(.separator())
 
         // Section 3: Quick Toggles
@@ -219,14 +285,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             symbol: "cursorarrow.motionlines",
             action: #selector(toggleDragSnapAction)
         )
-        dragItem.state = AppSettingsStore.shared.dragSnapEnabled ? .on : .off
+        dragItem.state = store.dragSnapEnabled ? .on : .off
         menu.addItem(dragItem)
+
+        let modDragItem = makeUtilityMenuItem(
+            title: L10n.tr("修饰键移缩 (\(store.modifierMovePreset.shortSymbols) / \(store.modifierResizePreset.shortSymbols))", "Modifier Move/Resize (\(store.modifierMovePreset.shortSymbols))"),
+            symbol: "arrow.up.and.down.and.arrow.left.and.right",
+            action: #selector(toggleModifierDragAction)
+        )
+        modDragItem.state = (store.modifierMoveEnabled || store.modifierResizeEnabled) ? .on : .off
+        menu.addItem(modDragItem)
 
         if let frontApp = NSWorkspace.shared.frontmostApplication,
            let bid = frontApp.bundleIdentifier,
            bid != Bundle.main.bundleIdentifier {
             let appName = frontApp.localizedName ?? bid
-            let excluded = AppSettingsStore.shared.isExcluded(bundleIdentifier: bid)
+            let excluded = store.isExcluded(bundleIdentifier: bid)
             let exclTitle = excluded
                 ? L10n.tr("恢复对「\(appName)」的分屏", "Re-enable for \"\(appName)\"")
                 : L10n.tr("忽略「\(appName)」", "Ignore \"\(appName)\"")
@@ -269,6 +343,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 self?.executeSnap(action)
             }
         }
+        GlobalHotkeyManager.shared.onCustomZoneTriggered = { [weak self] zone in
+            Task { @MainActor [weak self] in
+                self?.executeCustomZone(zone)
+            }
+        }
+        GlobalHotkeyManager.shared.onWorkspaceTriggered = { workspace in
+            Task { @MainActor in
+                WorkspaceOrchestrator.shared.applyWorkspace(workspace)
+            }
+        }
         GlobalHotkeyManager.shared.reloadFromSettings()
     }
 
@@ -281,6 +365,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         switch result {
         case .snapped(let snappedAction, _):
             FloatingHUDToast.show(snappedAction.title, icon: snappedAction.symbolName, duration: 1.0)
+        case .snappedCustom(let name, _):
+            FloatingHUDToast.show(name, icon: "square.grid.3x2.fill", duration: 1.0)
         case .restored:
             FloatingHUDToast.show(L10n.tr("已还原窗口", "Window Restored"), icon: "arrow.uturn.backward", duration: 1.0)
         case .movedDisplay:
@@ -301,9 +387,48 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         }
     }
 
+    public func executeCustomZone(_ zone: CustomZone) {
+        let result = AccessibilityWindowManager.shared.performCustomSnap(
+            normalizedRect: zone.normalizedRect,
+            label: zone.name,
+            promptPermissionIfNeeded: true
+        )
+        guard AppSettingsStore.shared.showHUDFeedback else { return }
+        switch result {
+        case .snappedCustom(let name, _):
+            FloatingHUDToast.show(name, icon: "square.grid.3x2.fill", duration: 1.0)
+        case .excludedApp(let name):
+            FloatingHUDToast.show(L10n.tr("「\(name)」已在忽略列表中", "\"\(name)\" is excluded"), icon: "nosign", tint: .systemOrange, duration: 1.5)
+        default:
+            break
+        }
+    }
+
     @objc private func triggerSnapFromMenu(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? SnapAction else { return }
         executeSnap(action)
+    }
+
+    @objc private func triggerCustomZoneFromMenu(_ sender: NSMenuItem) {
+        guard let zone = sender.representedObject as? CustomZone else { return }
+        executeCustomZone(zone)
+    }
+
+    @objc private func selectActiveCustomLayoutFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        AppSettingsStore.shared.activeCustomLayoutID = id
+        if let name = AppSettingsStore.shared.activeCustomLayout?.name, AppSettingsStore.shared.showHUDFeedback {
+            FloatingHUDToast.show(L10n.tr("当前拖拽网格：\(name)", "Drag Grid: \(name)"), icon: "square.grid.3x2.fill", duration: 1.4)
+        }
+    }
+
+    @objc private func triggerWorkspaceFromMenu(_ sender: NSMenuItem) {
+        guard let ws = sender.representedObject as? WorkspacePreset else { return }
+        WorkspaceOrchestrator.shared.applyWorkspace(ws)
+    }
+
+    @objc private func captureDesktopWorkspaceAction() {
+        SettingsWindowController.shared.captureCurrentDesktopIntoWorkspace()
     }
 
     @objc private func requestAccessibilityAction() {
@@ -317,6 +442,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             FloatingHUDToast.show(
                 on ? L10n.tr("已开启拖拽贴边吸附", "Drag-to-Snap Enabled") : L10n.tr("已暂停拖拽贴边吸附", "Drag-to-Snap Paused"),
                 icon: "cursorarrow.motionlines",
+                duration: 1.3
+            )
+        }
+    }
+
+    @objc private func toggleModifierDragAction() {
+        let store = AppSettingsStore.shared
+        let next = !(store.modifierMoveEnabled || store.modifierResizeEnabled)
+        store.modifierMoveEnabled = next
+        store.modifierResizeEnabled = next
+        if store.showHUDFeedback {
+            FloatingHUDToast.show(
+                next ? L10n.tr("已开启修饰键移缩", "Modifier Move/Resize Enabled") : L10n.tr("已关闭修饰键移缩", "Modifier Move/Resize Disabled"),
+                icon: "arrow.up.and.down.and.arrow.left.and.right",
                 duration: 1.3
             )
         }
@@ -336,6 +475,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     @objc private func openSettings() {
         SettingsWindowController.shared.show()
+    }
+
+    @objc private func openCustomLayoutsSettings() {
+        SettingsWindowController.shared.show(pane: .customLayouts)
+    }
+
+    @objc private func openWorkspacesSettings() {
+        SettingsWindowController.shared.show(pane: .workspaces)
     }
 
     @objc private func checkUpdatesAction() {

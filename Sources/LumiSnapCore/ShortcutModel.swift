@@ -133,6 +133,9 @@ public final class AppSettingsStore: ObservableObject {
     private let defaults: UserDefaults
     private let shortcutsKey = "lumisnap.shortcuts.v1"
     private let excludedAppsKey = "lumisnap.excludedApps.v1"
+    private let customLayoutsKey = "lumisnap.customLayouts.v1"
+    private let activeCustomLayoutKey = "lumisnap.activeCustomLayoutID.v1"
+    private let workspacesKey = "lumisnap.workspaces.v1"
 
     @Published public var shortcuts: [SnapAction: KeyCombo] {
         didSet {
@@ -216,6 +219,77 @@ public final class AppSettingsStore: ObservableObject {
         }
     }
 
+    // MARK: - Phase 2: Custom Layouts
+
+    @Published public var customLayouts: [CustomLayoutTemplate] {
+        didSet {
+            saveCustomLayouts()
+            NotificationCenter.default.post(name: Self.shortcutsDidChangeNotification, object: nil)
+            NotificationCenter.default.post(name: Self.settingsDidChangeNotification, object: nil)
+        }
+    }
+
+    @Published public var activeCustomLayoutID: UUID? {
+        didSet {
+            defaults.set(activeCustomLayoutID?.uuidString, forKey: activeCustomLayoutKey)
+            NotificationCenter.default.post(name: Self.settingsDidChangeNotification, object: nil)
+        }
+    }
+
+    @Published public var customGridModifier: CustomGridTriggerModifier {
+        didSet {
+            defaults.set(customGridModifier.rawValue, forKey: "lumisnap.customGridModifier")
+            NotificationCenter.default.post(name: Self.settingsDidChangeNotification, object: nil)
+        }
+    }
+
+    // MARK: - Phase 2: Modifier Move & Resize
+
+    @Published public var modifierMoveEnabled: Bool {
+        didSet {
+            defaults.set(modifierMoveEnabled, forKey: "lumisnap.modifierMoveEnabled")
+            NotificationCenter.default.post(name: Self.settingsDidChangeNotification, object: nil)
+        }
+    }
+
+    @Published public var modifierMovePreset: ModifierChordPreset {
+        didSet {
+            defaults.set(modifierMovePreset.rawValue, forKey: "lumisnap.modifierMovePreset")
+            NotificationCenter.default.post(name: Self.settingsDidChangeNotification, object: nil)
+        }
+    }
+
+    @Published public var modifierResizeEnabled: Bool {
+        didSet {
+            defaults.set(modifierResizeEnabled, forKey: "lumisnap.modifierResizeEnabled")
+            NotificationCenter.default.post(name: Self.settingsDidChangeNotification, object: nil)
+        }
+    }
+
+    @Published public var modifierResizePreset: ModifierChordPreset {
+        didSet {
+            defaults.set(modifierResizePreset.rawValue, forKey: "lumisnap.modifierResizePreset")
+            NotificationCenter.default.post(name: Self.settingsDidChangeNotification, object: nil)
+        }
+    }
+
+    @Published public var modifierDragRequiresMouseDown: Bool {
+        didSet {
+            defaults.set(modifierDragRequiresMouseDown, forKey: "lumisnap.modifierDragRequiresMouseDown")
+            NotificationCenter.default.post(name: Self.settingsDidChangeNotification, object: nil)
+        }
+    }
+
+    // MARK: - Phase 2: Workspaces
+
+    @Published public var workspaces: [WorkspacePreset] {
+        didSet {
+            saveWorkspaces()
+            NotificationCenter.default.post(name: Self.shortcutsDidChangeNotification, object: nil)
+            NotificationCenter.default.post(name: Self.settingsDidChangeNotification, object: nil)
+        }
+    }
+
     public var gapConfiguration: GapConfiguration {
         GapConfiguration(
             outerPadding: outerPadding,
@@ -267,6 +341,59 @@ public final class AppSettingsStore: ObservableObject {
             self.excludedApps = []
         }
 
+        // Phase 2: Custom Layouts
+        let loadedLayouts: [CustomLayoutTemplate]
+        if let data = defaults.data(forKey: customLayoutsKey),
+           let decoded = try? JSONDecoder().decode([CustomLayoutTemplate].self, from: data),
+           !decoded.isEmpty {
+            loadedLayouts = decoded
+        } else {
+            loadedLayouts = CustomLayoutTemplate.builtInPresets()
+        }
+        self.customLayouts = loadedLayouts
+
+        if let rawID = defaults.string(forKey: activeCustomLayoutKey),
+           let uuid = UUID(uuidString: rawID),
+           loadedLayouts.contains(where: { $0.id == uuid }) {
+            self.activeCustomLayoutID = uuid
+        } else {
+            self.activeCustomLayoutID = loadedLayouts.first?.id
+        }
+
+        if let rawMod = defaults.string(forKey: "lumisnap.customGridModifier"),
+           let mod = CustomGridTriggerModifier(rawValue: rawMod) {
+            self.customGridModifier = mod
+        } else {
+            self.customGridModifier = .option
+        }
+
+        // Phase 2: Modifier Move & Resize (default enabled: ⌃⌥ Move, ⌃⌥⇧ Resize)
+        self.modifierMoveEnabled = defaults.object(forKey: "lumisnap.modifierMoveEnabled") as? Bool ?? true
+        if let rawMove = defaults.string(forKey: "lumisnap.modifierMovePreset"),
+           let preset = ModifierChordPreset(rawValue: rawMove) {
+            self.modifierMovePreset = preset
+        } else {
+            self.modifierMovePreset = .controlOption
+        }
+
+        self.modifierResizeEnabled = defaults.object(forKey: "lumisnap.modifierResizeEnabled") as? Bool ?? true
+        if let rawResize = defaults.string(forKey: "lumisnap.modifierResizePreset"),
+           let preset = ModifierChordPreset(rawValue: rawResize) {
+            self.modifierResizePreset = preset
+        } else {
+            self.modifierResizePreset = .controlOptionShift
+        }
+
+        self.modifierDragRequiresMouseDown = defaults.object(forKey: "lumisnap.modifierDragRequiresMouseDown") as? Bool ?? false
+
+        // Phase 2: Workspaces
+        if let data = defaults.data(forKey: workspacesKey),
+           let decoded = try? JSONDecoder().decode([WorkspacePreset].self, from: data) {
+            self.workspaces = decoded
+        } else {
+            self.workspaces = []
+        }
+
         var loaded: [SnapAction: KeyCombo] = [:]
         if let data = defaults.data(forKey: shortcutsKey),
            let decoded = try? JSONDecoder().decode([String: KeyCombo].self, from: data) {
@@ -288,12 +415,11 @@ public final class AppSettingsStore: ObservableObject {
     }
 
     public func setCombo(_ combo: KeyCombo?, for action: SnapAction) {
+        if let combo {
+            clearDuplicateShortcut(combo, excludingAction: action)
+        }
         var copy = shortcuts
-        if let combo = combo {
-            // Avoid internal conflicts across actions
-            for (existingAction, existingCombo) in copy where existingAction != action && existingCombo == combo {
-                copy.removeValue(forKey: existingAction)
-            }
+        if let combo {
             copy[action] = combo
         } else {
             copy.removeValue(forKey: action)
@@ -307,6 +433,121 @@ public final class AppSettingsStore: ObservableObject {
             defaultsMap[action] = action.defaultCombo
         }
         shortcuts = defaultsMap
+    }
+
+    // MARK: - Custom Layout CRUD
+
+    public var activeCustomLayout: CustomLayoutTemplate? {
+        if let id = activeCustomLayoutID, let found = customLayouts.first(where: { $0.id == id }) {
+            return found
+        }
+        return customLayouts.first
+    }
+
+    public func upsertCustomLayout(_ template: CustomLayoutTemplate) {
+        var copy = customLayouts
+        if let idx = copy.firstIndex(where: { $0.id == template.id }) {
+            copy[idx] = template
+        } else {
+            copy.append(template)
+        }
+        customLayouts = copy
+        if activeCustomLayoutID == nil {
+            activeCustomLayoutID = template.id
+        }
+    }
+
+    public func deleteCustomLayout(id: UUID) {
+        guard customLayouts.count > 1 else { return }
+        var copy = customLayouts
+        copy.removeAll { $0.id == id }
+        customLayouts = copy
+        if activeCustomLayoutID == id {
+            activeCustomLayoutID = copy.first?.id
+        }
+    }
+
+    public func resetCustomLayoutsToBuiltIn() {
+        let presets = CustomLayoutTemplate.builtInPresets()
+        customLayouts = presets
+        activeCustomLayoutID = presets.first?.id
+    }
+
+    public func setShortcut(_ combo: KeyCombo?, forCustomZoneID zoneID: UUID, inLayoutID layoutID: UUID) {
+        if let combo {
+            clearDuplicateShortcut(combo, excludingZoneID: zoneID)
+        }
+        var copy = customLayouts
+        guard let lIdx = copy.firstIndex(where: { $0.id == layoutID }),
+              let zIdx = copy[lIdx].zones.firstIndex(where: { $0.id == zoneID }) else { return }
+        copy[lIdx].zones[zIdx].shortcut = combo
+        customLayouts = copy
+    }
+
+    // MARK: - Workspace CRUD
+
+    public func upsertWorkspace(_ preset: WorkspacePreset) {
+        var copy = workspaces
+        if let idx = copy.firstIndex(where: { $0.id == preset.id }) {
+            copy[idx] = preset
+        } else {
+            copy.append(preset)
+        }
+        workspaces = copy
+    }
+
+    public func deleteWorkspace(id: UUID) {
+        workspaces.removeAll { $0.id == id }
+    }
+
+    public func setShortcut(_ combo: KeyCombo?, forWorkspaceID workspaceID: UUID) {
+        if let combo {
+            clearDuplicateShortcut(combo, excludingWorkspaceID: workspaceID)
+        }
+        var copy = workspaces
+        guard let idx = copy.firstIndex(where: { $0.id == workspaceID }) else { return }
+        copy[idx].shortcut = combo
+        workspaces = copy
+    }
+
+    private func clearDuplicateShortcut(
+        _ combo: KeyCombo,
+        excludingAction: SnapAction? = nil,
+        excludingZoneID: UUID? = nil,
+        excludingWorkspaceID: UUID? = nil
+    ) {
+        // Clear matching built-in shortcuts
+        var sCopy = shortcuts
+        var sChanged = false
+        for (k, v) in sCopy where k != excludingAction && v == combo {
+            sCopy.removeValue(forKey: k)
+            sChanged = true
+        }
+        if sChanged { shortcuts = sCopy }
+
+        // Clear matching custom zone shortcuts
+        var lCopy = customLayouts
+        var lChanged = false
+        for li in lCopy.indices {
+            for zi in lCopy[li].zones.indices {
+                if lCopy[li].zones[zi].id != excludingZoneID && lCopy[li].zones[zi].shortcut == combo {
+                    lCopy[li].zones[zi].shortcut = nil
+                    lChanged = true
+                }
+            }
+        }
+        if lChanged { customLayouts = lCopy }
+
+        // Clear matching workspace shortcuts
+        var wCopy = workspaces
+        var wChanged = false
+        for wi in wCopy.indices {
+            if wCopy[wi].id != excludingWorkspaceID && wCopy[wi].shortcut == combo {
+                wCopy[wi].shortcut = nil
+                wChanged = true
+            }
+        }
+        if wChanged { workspaces = wCopy }
     }
 
     public func isExcluded(bundleIdentifier: String?) -> Bool {
@@ -339,6 +580,18 @@ public final class AppSettingsStore: ObservableObject {
     private func saveExcludedApps() {
         if let data = try? JSONEncoder().encode(excludedApps) {
             defaults.set(data, forKey: excludedAppsKey)
+        }
+    }
+
+    private func saveCustomLayouts() {
+        if let data = try? JSONEncoder().encode(customLayouts) {
+            defaults.set(data, forKey: customLayoutsKey)
+        }
+    }
+
+    private func saveWorkspaces() {
+        if let data = try? JSONEncoder().encode(workspaces) {
+            defaults.set(data, forKey: workspacesKey)
         }
     }
 }

@@ -17,6 +17,7 @@ public struct ManagedWindow {
 
 public enum SnapResult: Equatable, Sendable {
     case snapped(action: SnapAction, targetFrame: CGRect)
+    case snappedCustom(name: String, targetFrame: CGRect)
     case restored(targetFrame: CGRect)
     case movedDisplay(targetFrame: CGRect)
     case noPermission
@@ -224,7 +225,197 @@ public final class AccessibilityWindowManager {
         return .snapped(action: action, targetFrame: applied)
     }
 
-    // MARK: - Window Inspection
+    /// Snaps the frontmost eligible window (or a specified `ManagedWindow`) to an arbitrary `NormalizedRect`.
+    /// Used by custom layout zones, custom drag-grid drop, and workspace orchestration.
+    @discardableResult
+    public func performCustomSnap(
+        normalizedRect: NormalizedRect,
+        label: String,
+        on explicitWindow: ManagedWindow? = nil,
+        targetDisplayID: UInt32? = nil,
+        preRecordedOriginalFrame: CGRect? = nil,
+        promptPermissionIfNeeded: Bool = true
+    ) -> SnapResult {
+        guard PermissionManager.hasAccessibilityPermission else {
+            if promptPermissionIfNeeded {
+                PermissionManager.ensureAccessibilityPermissionWithAlert()
+            }
+            return .noPermission
+        }
+
+        let window: ManagedWindow
+        if let explicitWindow {
+            window = explicitWindow
+        } else {
+            guard let frontApp = NSWorkspace.shared.frontmostApplication else { return .noEligibleWindow }
+            if let bid = frontApp.bundleIdentifier {
+                if Self.ignoredSystemBundleIDs.contains(bid) { return .noEligibleWindow }
+                if AppSettingsStore.shared.isExcluded(bundleIdentifier: bid) {
+                    return .excludedApp(frontApp.localizedName ?? bid)
+                }
+            }
+            guard let focused = focusedWindow(for: frontApp) else { return .noEligibleWindow }
+            window = focused
+        }
+
+        guard window.isResizable else { return .noEligibleWindow }
+
+        let displays = currentDisplays()
+        guard !displays.isEmpty,
+              let sourceDisplay = LayoutGeometry.display(forQuartzWindowRect: window.quartzFrame, in: displays) else {
+            return .noEligibleWindow
+        }
+
+        let targetDisplay: DisplayDescriptor
+        if let reqID = targetDisplayID, let matched = displays.first(where: { $0.id == reqID }) {
+            targetDisplay = matched
+        } else {
+            targetDisplay = sourceDisplay
+        }
+
+        let primaryH = LayoutGeometry.primaryDisplayHeight(from: displays)
+        let targetRect = LayoutGeometry.targetQuartzRect(
+            for: normalizedRect,
+            in: targetDisplay,
+            primaryHeight: primaryH,
+            gaps: AppSettingsStore.shared.gapConfiguration,
+            isMaximizeAction: normalizedRect.isFullScreen
+        )
+
+        historyStore.recordPreSnapIfNeeded(
+            for: window.windowKey,
+            currentQuartzFrame: preRecordedOriginalFrame ?? window.quartzFrame
+        )
+
+        let dstVisible = LayoutGeometry.visibleQuartzFrame(for: targetDisplay, primaryHeight: primaryH)
+        let applied = applyQuartzFrame(
+            targetRect,
+            to: window,
+            crossDisplay: sourceDisplay.id != targetDisplay.id,
+            clampToVisibleQuartz: dstVisible,
+            allowResize: window.isResizable
+        )
+
+        historyStore.recordPostSnap(
+            for: window.windowKey,
+            action: .maximize,
+            cycleIndex: 0,
+            snappedQuartzFrame: applied
+        )
+        return .snappedCustom(name: label, targetFrame: applied)
+    }
+
+    // MARK: - Window Inspection & Interactive Move/Resize Helpers
+
+    /// Finds the eligible window directly beneath a Quartz screen point (supports background windows!).
+    public func windowAtQuartzPoint(_ point: CGPoint) -> ManagedWindow? {
+        guard PermissionManager.hasAccessibilityPermission else { return nil }
+        let systemWide = AXUIElementCreateSystemWide()
+        var hitRef: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hitRef) == .success,
+              let startElement = hitRef else {
+            return nil
+        }
+
+        // Walk up AXParent chain until we reach the enclosing AXWindow element
+        var current: AXUIElement? = startElement
+        var foundWindow: AXUIElement?
+        for _ in 0..<24 {
+            guard let el = current else { break }
+            if readStringAttribute(el, kAXRoleAttribute) == (kAXWindowRole as String) {
+                foundWindow = el
+                break
+            }
+            var parentObj: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parentObj) == .success,
+                  let p = parentObj,
+                  CFGetTypeID(p) == AXUIElementGetTypeID() else {
+                break
+            }
+            current = (p as! AXUIElement)
+        }
+
+        guard let winEl = foundWindow else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(winEl, &pid) == .success,
+              let app = NSRunningApplication(processIdentifier: pid) else {
+            return nil
+        }
+        if let bid = app.bundleIdentifier {
+            if Self.ignoredSystemBundleIDs.contains(bid) || AppSettingsStore.shared.isExcluded(bundleIdentifier: bid) {
+                return nil
+            }
+        }
+        let appEl = AXUIElementCreateApplication(pid)
+        return buildManagedWindow(appElement: appEl, windowElement: winEl, app: app)
+    }
+
+    /// Enumerates all visible, standard, non-minimized eligible windows across running regular apps.
+    public func allVisibleEligibleWindows() -> [ManagedWindow] {
+        guard PermissionManager.hasAccessibilityPermission else { return [] }
+        var results: [ManagedWindow] = []
+        let running = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && !$0.isHidden && !$0.isTerminated
+        }
+        for app in running {
+            if let bid = app.bundleIdentifier {
+                if Self.ignoredSystemBundleIDs.contains(bid) || AppSettingsStore.shared.isExcluded(bundleIdentifier: bid) {
+                    continue
+                }
+            }
+            results.append(contentsOf: visibleEligibleWindows(for: app))
+        }
+        return results
+    }
+
+    /// Returns all visible standard windows for a specific running app.
+    public func visibleEligibleWindows(for app: NSRunningApplication) -> [ManagedWindow] {
+        let appEl = AXUIElementCreateApplication(app.processIdentifier)
+        var windowsObj: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &windowsObj) == .success,
+              let rawArray = windowsObj as? [AXUIElement] else {
+            return []
+        }
+        var out: [ManagedWindow] = []
+        for winEl in rawArray {
+            if readBoolAttribute(winEl, kAXMinimizedAttribute) == true {
+                continue
+            }
+            if let managed = buildManagedWindow(appElement: appEl, windowElement: winEl, app: app) {
+                out.append(managed)
+            }
+        }
+        return out
+    }
+
+    /// Temporarily disables `AXEnhancedUserInterface` for smooth interactive modifier dragging.
+    /// Returns `true` if the attribute was enabled and needs to be restored on session end.
+    public func beginInteractiveSession(for window: ManagedWindow) -> Bool {
+        let enhancedAttr = "AXEnhancedUserInterface" as CFString
+        let wasEnhanced = (readBoolAttribute(window.appElement, enhancedAttr as String) == true)
+        if wasEnhanced {
+            AXUIElementSetAttributeValue(window.appElement, enhancedAttr, kCFBooleanFalse)
+        }
+        return wasEnhanced
+    }
+
+    public func endInteractiveSession(for window: ManagedWindow, restoreEnhancedUI: Bool) {
+        if restoreEnhancedUI {
+            AXUIElementSetAttributeValue(window.appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        }
+    }
+
+    /// Lightweight live position/size update used at ~60Hz during interactive modifier-move/resize.
+    public func applyLiveInteractiveFrame(_ frame: CGRect, to window: ManagedWindow, positionOnly: Bool) {
+        if positionOnly {
+            setPosition(frame.origin, on: window.windowElement)
+        } else {
+            setPosition(frame.origin, on: window.windowElement)
+            if window.isResizable {
+                setSize(frame.size, on: window.windowElement)
+            }
+        }
+    }
 
     /// Returns the frontmost focused eligible window of `app`, or nil if none/ineligible.
     public func focusedWindow(for app: NSRunningApplication) -> ManagedWindow? {

@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 import LumiSnapCore
 
 /// Native macOS Sonoma/Sequoia-style Settings window with translucent sidebar navigation,
-/// Apple grouped inset cards, native controls, aligned keycap shortcut recorders, live gap preview,
-/// and automatic Light/Dark appearance adaptation.
+/// Apple grouped inset cards, native controls, aligned keycap shortcut recorders, live gap & custom-layout
+/// diagrams, workspace editor, and automatic Light/Dark appearance adaptation.
 @MainActor
 public final class SettingsWindowController: NSWindowController {
     public static let shared = SettingsWindowController()
@@ -14,14 +14,18 @@ public final class SettingsWindowController: NSWindowController {
         case general = 0
         case shortcuts = 1
         case snapAndGaps = 2
-        case exclusionsAndPrivacy = 3
+        case customLayouts = 3
+        case workspaces = 4
+        case exclusionsAndPrivacy = 5
 
         public var title: String {
             switch self {
             case .general:              return L10n.tr("通用", "General")
             case .shortcuts:            return L10n.tr("快捷键", "Shortcuts")
-            case .snapAndGaps:          return L10n.tr("吸附与间距", "Snap & Gaps")
-            case .exclusionsAndPrivacy: return L10n.tr("排除与权限", "Privacy & Apps")
+            case .snapAndGaps:          return L10n.tr("吸附与移缩", "Snap & Move")
+            case .customLayouts:        return L10n.tr("自定义布局", "Layouts")
+            case .workspaces:           return L10n.tr("工作区", "Workspaces")
+            case .exclusionsAndPrivacy: return L10n.tr("排除与权限", "Privacy")
             }
         }
 
@@ -29,7 +33,9 @@ public final class SettingsWindowController: NSWindowController {
             switch self {
             case .general:              return L10n.tr("通用与启动", "General & Startup")
             case .shortcuts:            return L10n.tr("全局快捷键", "Global Shortcuts")
-            case .snapAndGaps:          return L10n.tr("拖拽吸附与窗口间距", "Drag Snap & Window Gaps")
+            case .snapAndGaps:          return L10n.tr("拖拽吸附、间距与修饰键移缩", "Snap, Gaps & Modifier Drag")
+            case .customLayouts:        return L10n.tr("自定义分屏布局与热区", "Custom Snap Layouts")
+            case .workspaces:           return L10n.tr("一键工作区布局", "Workspace Layouts")
             case .exclusionsAndPrivacy: return L10n.tr("排除应用与系统权限", "Excluded Apps & Privacy")
             }
         }
@@ -39,6 +45,8 @@ public final class SettingsWindowController: NSWindowController {
             case .general:              return "gearshape.fill"
             case .shortcuts:            return "command"
             case .snapAndGaps:          return "rectangle.split.2x1.fill"
+            case .customLayouts:        return "square.grid.3x2.fill"
+            case .workspaces:           return "macwindow.on.rectangle"
             case .exclusionsAndPrivacy: return "hand.raised.fill"
             }
         }
@@ -48,9 +56,17 @@ public final class SettingsWindowController: NSWindowController {
             case .general:              return NSColor(srgbRed: 0.50, green: 0.52, blue: 0.57, alpha: 1)
             case .shortcuts:            return .systemIndigo
             case .snapAndGaps:          return .systemTeal
+            case .customLayouts:        return .systemPurple
+            case .workspaces:           return .systemOrange
             case .exclusionsAndPrivacy: return .systemBlue
             }
         }
+    }
+
+    private enum RecordingTarget: Equatable {
+        case snapAction(SnapAction)
+        case customZone(layoutID: UUID, zoneID: UUID)
+        case workspace(workspaceID: UUID)
     }
 
     private let settings = AppSettingsStore.shared
@@ -63,6 +79,10 @@ public final class SettingsWindowController: NSWindowController {
     private var detailScrollView: NSScrollView?
     private var detailDocumentHost: NSView?
 
+    // Recording state (unified across built-in shortcuts, custom zones, and workspaces)
+    private var recordingTarget: RecordingTarget?
+    private var keyMonitor: Any?
+
     // General controls
     private var launchAtLoginSwitch: NSSwitch?
     private var launchSubtitleLabel: NSTextField?
@@ -71,13 +91,11 @@ public final class SettingsWindowController: NSWindowController {
     private var hudSwitch: NSSwitch?
 
     // Shortcuts controls
-    private var recordingAction: SnapAction?
-    private var keyMonitor: Any?
     private var shortcutButtons: [SnapAction: KeycapRecorderButton] = [:]
     private var shortcutClearButtons: [SnapAction: NSButton] = [:]
     private var conflictBadges: [SnapAction: NSView] = [:]
 
-    // Snap & Gaps controls
+    // Snap & Gaps + Modifier Move/Resize controls
     private var dragSnapSwitch: NSSwitch?
     private var previewSwitch: NSSwitch?
     private var bottomEdgeSegmented: NSSegmentedControl?
@@ -87,6 +105,29 @@ public final class SettingsWindowController: NSWindowController {
     private var innerGapValueLabel: NSTextField?
     private var ignoreMaxPaddingSwitch: NSSwitch?
     private var gapDiagramView: GapPreviewDiagramView?
+    private var modifierMoveSwitch: NSSwitch?
+    private var modifierMovePopup: NSPopUpButton?
+    private var modifierResizeSwitch: NSSwitch?
+    private var modifierResizePopup: NSPopUpButton?
+    private var modifierRequireMouseSwitch: NSSwitch?
+
+    // Custom Layouts controls
+    private var selectedLayoutID: UUID?
+    private var customLayoutPopup: NSPopUpButton?
+    private var customGridModPopup: NSPopUpButton?
+    private var customLayoutPreview: CustomLayoutPreviewView?
+    private var customZonesHost: NSStackView?
+    private var customZoneKeycaps: [UUID: KeycapRecorderButton] = [:]
+    private var customZoneClearButtons: [UUID: NSButton] = [:]
+    private var customZoneConflictBadges: [UUID: NSView] = [:]
+
+    // Workspaces controls
+    private var selectedWorkspaceID: UUID?
+    private var workspacePopup: NSPopUpButton?
+    private var workspaceKeycap: KeycapRecorderButton?
+    private var workspaceClearBtn: NSButton?
+    private var workspaceConflictBadge: NSView?
+    private var workspaceRulesHost: NSStackView?
 
     // Exclusions & Privacy controls
     private var axPermPill: PermissionStatusPill?
@@ -95,7 +136,7 @@ public final class SettingsWindowController: NSWindowController {
 
     private init() {
         let win = SettingsPanelWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 780, height: 616),
+            contentRect: NSRect(x: 0, y: 0, width: 810, height: 636),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -103,11 +144,14 @@ public final class SettingsWindowController: NSWindowController {
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
-        win.minSize = NSSize(width: 720, height: 520)
-        win.maxSize = NSSize(width: 960, height: 820)
+        win.minSize = NSSize(width: 740, height: 540)
+        win.maxSize = NSSize(width: 1000, height: 860)
         win.isReleasedWhenClosed = false
         win.backgroundColor = .windowBackgroundColor
         super.init(window: win)
+
+        selectedLayoutID = settings.activeCustomLayout?.id
+        selectedWorkspaceID = settings.workspaces.first?.id
 
         win.onSelectPaneIndex = { [weak self] idx in
             if let pane = Pane(rawValue: idx) {
@@ -116,7 +160,7 @@ public final class SettingsWindowController: NSWindowController {
         }
         win.onEscapePressed = { [weak self] in
             guard let self else { return false }
-            if self.recordingAction != nil {
+            if self.recordingTarget != nil {
                 self.cancelShortcutRecording()
                 return true
             }
@@ -207,6 +251,8 @@ public final class SettingsWindowController: NSWindowController {
     @objc private func handleHotkeyStatusChanged() {
         refreshSidebarAlertDots()
         refreshShortcutsUI()
+        refreshCustomLayoutUI()
+        refreshWorkspacesUI()
     }
 
     @objc private func handleLaunchAtLoginChanged() {
@@ -260,7 +306,6 @@ public final class SettingsWindowController: NSWindowController {
             detailBg.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
         ])
 
-        // Sidebar stack
         let sideStack = NSStackView()
         sideStack.orientation = .vertical
         sideStack.alignment = .leading
@@ -403,16 +448,28 @@ public final class SettingsWindowController: NSWindowController {
         }
         switch pane {
         case .shortcuts:
-            let resetBtn = makeCompactButton(title: L10n.tr("恢复默认", "Reset Defaults")) { [weak self] in
+            host.addArrangedSubview(makeCompactButton(title: L10n.tr("恢复默认", "Reset Defaults")) { [weak self] in
                 self?.resetShortcuts()
-            }
-            host.addArrangedSubview(resetBtn)
+            })
+        case .customLayouts:
+            host.addArrangedSubview(makeCompactButton(title: L10n.tr("新建布局", "New Layout")) { [weak self] in
+                self?.createNewCustomLayout()
+            })
+            host.addArrangedSubview(makeCompactButton(title: L10n.tr("恢复预设", "Reset Presets")) { [weak self] in
+                self?.settings.resetCustomLayoutsToBuiltIn()
+                self?.selectedLayoutID = self?.settings.activeCustomLayout?.id
+                self?.renderDetailPane(.customLayouts)
+                self?.refreshCustomLayoutUI()
+            })
+        case .workspaces:
+            host.addArrangedSubview(makeCompactButton(title: L10n.tr("从当前桌面创建", "Capture Desktop")) { [weak self] in
+                self?.captureCurrentDesktopIntoWorkspace()
+            })
         case .exclusionsAndPrivacy:
-            let refreshBtn = makeCompactButton(title: L10n.tr("刷新状态", "Refresh")) { [weak self] in
+            host.addArrangedSubview(makeCompactButton(title: L10n.tr("刷新状态", "Refresh")) { [weak self] in
                 self?.refreshPrivacyUI()
                 self?.refreshSidebarAlertDots()
-            }
-            host.addArrangedSubview(refreshBtn)
+            })
         default:
             break
         }
@@ -427,6 +484,8 @@ public final class SettingsWindowController: NSWindowController {
         case .general:              content = buildGeneralPane()
         case .shortcuts:            content = buildShortcutsPane()
         case .snapAndGaps:          content = buildSnapAndGapsPane()
+        case .customLayouts:        content = buildCustomLayoutsPane()
+        case .workspaces:           content = buildWorkspacesPane()
         case .exclusionsAndPrivacy: content = buildExclusionsAndPrivacyPane()
         }
 
@@ -447,7 +506,6 @@ public final class SettingsWindowController: NSWindowController {
     private func buildGeneralPane() -> NSView {
         let stack = makePaneStack()
 
-        // Startup & Language
         let launchSw = makeSwitch(action: #selector(toggleLaunchAtLogin(_:)))
         launchAtLoginSwitch = launchSw
         let (launchRow, launchSub) = makeSettingRowWithSubtitleRef(
@@ -459,9 +517,7 @@ public final class SettingsWindowController: NSWindowController {
 
         let langPopup = NSPopUpButton(frame: .zero, pullsDown: false)
         langPopup.controlSize = .regular
-        for lang in AppLanguage.allCases {
-            langPopup.addItem(withTitle: lang.displayName)
-        }
+        for lang in AppLanguage.allCases { langPopup.addItem(withTitle: lang.displayName) }
         langPopup.target = self
         langPopup.action = #selector(languageChanged(_:))
         languagePopup = langPopup
@@ -476,7 +532,6 @@ public final class SettingsWindowController: NSWindowController {
             rows: [launchRow, langRow]
         ), to: stack)
 
-        // Snapping behavior
         let cycleSw = makeSwitch(action: #selector(toggleCycleShortcut(_:)))
         cycleSwitch = cycleSw
         let cycleRow = makeSettingRow(
@@ -489,7 +544,7 @@ public final class SettingsWindowController: NSWindowController {
         hudSwitch = hudSw
         let hudRow = makeSettingRow(
             title: L10n.tr("显示轻提示胶囊", "Show Floating HUD Feedback"),
-            subtitle: L10n.tr("触发分屏、还原或跨屏时在顶部显示短暂状态提示", "Shows a brief translucent status pill when snapping or restoring"),
+            subtitle: L10n.tr("触发分屏、工作区或还原时在顶部显示短暂状态提示", "Shows a brief translucent pill when snapping or applying workspaces"),
             trailing: hudSw
         )
 
@@ -498,12 +553,11 @@ public final class SettingsWindowController: NSWindowController {
             rows: [cycleRow, hudRow]
         ), to: stack)
 
-        // Updates
         let checkBtn = makeCompactButton(title: L10n.tr("检查更新", "Check for Updates")) {
             UpdateChecker.shared.checkForUpdates(silentIfLatest: false)
         }
         let updateRow = makeSettingRow(
-            title: L10n.tr("LumiSnap v\(UpdateChecker.currentVersion)", "LumiSnap v\(UpdateChecker.currentVersion)"),
+            title: "LumiSnap v\(UpdateChecker.currentVersion)",
             subtitle: L10n.tr("免费开源 · 100% 本地离线 · 原生 AppKit 零依赖", "Open Source · 100% Local Offline · Zero-Dependency AppKit"),
             trailing: checkBtn
         )
@@ -541,7 +595,7 @@ public final class SettingsWindowController: NSWindowController {
 
                 let keycap = KeycapRecorderButton()
                 keycap.onClick = { [weak self] in
-                    self?.beginRecording(for: action)
+                    self?.beginRecording(.snapAction(action))
                 }
                 shortcutButtons[action] = keycap
 
@@ -560,7 +614,7 @@ public final class SettingsWindowController: NSWindowController {
         return stack
     }
 
-    // MARK: - Pane 3: Snap & Gaps
+    // MARK: - Pane 3: Snap, Gaps & Modifier Drag
 
     private func buildSnapAndGapsPane() -> NSView {
         let stack = makePaneStack()
@@ -599,6 +653,48 @@ public final class SettingsWindowController: NSWindowController {
             rows: [dragRow, prevRow, bottomRow]
         ), to: stack)
 
+        // Modifier Move & Resize (Module 6)
+        let moveSw = makeSwitch(action: #selector(toggleModifierMove(_:)))
+        modifierMoveSwitch = moveSw
+        let movePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        movePopup.controlSize = .small
+        for p in ModifierChordPreset.allCases { movePopup.addItem(withTitle: p.shortSymbols) }
+        movePopup.target = self
+        movePopup.action = #selector(modifierMovePresetChanged(_:))
+        modifierMovePopup = movePopup
+        let moveRow = makeSettingRow(
+            title: L10n.tr("修饰键任意位置移动窗口", "Modifier-Key Window Move"),
+            subtitle: L10n.tr("按住修饰键并在窗口任意区域移动鼠标即可拖动（支持后台窗口与贴边吸附）", "Hold modifiers over any window (even in background) to move & snap"),
+            trailing: makeHorizontalPair([movePopup, moveSw], spacing: 10)
+        )
+
+        let resizeSw = makeSwitch(action: #selector(toggleModifierResize(_:)))
+        modifierResizeSwitch = resizeSw
+        let resizePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        resizePopup.controlSize = .small
+        for p in ModifierChordPreset.allCases { resizePopup.addItem(withTitle: p.shortSymbols) }
+        resizePopup.target = self
+        resizePopup.action = #selector(modifierResizePresetChanged(_:))
+        modifierResizePopup = resizePopup
+        let resizeRow = makeSettingRow(
+            title: L10n.tr("修饰键任意位置缩放窗口", "Modifier-Key Window Resize"),
+            subtitle: L10n.tr("按住修饰键拖动，按鼠标所在九宫格位置自然拉伸对应边缘/角落", "Hold modifiers anywhere inside a window to resize the nearest edge/corner"),
+            trailing: makeHorizontalPair([resizePopup, resizeSw], spacing: 10)
+        )
+
+        let reqMouseSw = makeSwitch(action: #selector(toggleModifierRequireMouse(_:)))
+        modifierRequireMouseSwitch = reqMouseSw
+        let reqMouseRow = makeSettingRow(
+            title: L10n.tr("修饰键移缩时需同时按住鼠标左键", "Require Left Mouse Button While Holding Modifiers"),
+            subtitle: L10n.tr("关闭时仅按住修饰键移动光标即可直接操作；开启后需修饰键 + 左键拖动", "Off: move cursor while holding modifiers; On: hold modifiers + left-drag"),
+            trailing: reqMouseSw
+        )
+
+        addFullWidth(makeSectionGroup(
+            title: L10n.tr("修饰键移缩（无需瞄准标题栏或 1px 边缘）", "Modifier Move & Resize"),
+            rows: [moveRow, resizeRow, reqMouseRow]
+        ), to: stack)
+
         // Live Gap Diagram + Sliders
         let diagram = GapPreviewDiagramView()
         gapDiagramView = diagram
@@ -607,11 +703,11 @@ public final class SettingsWindowController: NSWindowController {
         diagram.translatesAutoresizingMaskIntoConstraints = false
         diagramRow.addSubview(diagram)
         NSLayoutConstraint.activate([
-            diagramRow.heightAnchor.constraint(equalToConstant: 112),
+            diagramRow.heightAnchor.constraint(equalToConstant: 108),
             diagram.centerXAnchor.constraint(equalTo: diagramRow.centerXAnchor),
             diagram.centerYAnchor.constraint(equalTo: diagramRow.centerYAnchor),
             diagram.widthAnchor.constraint(equalToConstant: 240),
-            diagram.heightAnchor.constraint(equalToConstant: 86)
+            diagram.heightAnchor.constraint(equalToConstant: 84)
         ])
 
         let (outerSlider, outerValLbl, outerControl) = makeGapSliderControl(action: #selector(outerPaddingChanged(_:)))
@@ -648,12 +744,251 @@ public final class SettingsWindowController: NSWindowController {
         return stack
     }
 
-    // MARK: - Pane 4: Exclusions & Privacy
+    // MARK: - Pane 4: Custom Layouts (Module 4)
+
+    private func buildCustomLayoutsPane() -> NSView {
+        customZoneKeycaps.removeAll()
+        customZoneClearButtons.removeAll()
+        customZoneConflictBadges.removeAll()
+
+        let stack = makePaneStack()
+
+        // Ensure selectedLayoutID is valid
+        if selectedLayoutID == nil || !settings.customLayouts.contains(where: { $0.id == selectedLayoutID }) {
+            selectedLayoutID = settings.activeCustomLayout?.id
+        }
+
+        // Template selector & trigger modifier
+        let layoutPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        layoutPopup.controlSize = .regular
+        layoutPopup.target = self
+        layoutPopup.action = #selector(customLayoutSelectionChanged(_:))
+        customLayoutPopup = layoutPopup
+
+        let renameBtn = makeCompactButton(title: L10n.tr("重命名", "Rename")) { [weak self] in
+            self?.renameSelectedCustomLayout()
+        }
+        let deleteBtn = makeCompactButton(title: L10n.tr("删除", "Delete")) { [weak self] in
+            guard let self, let id = self.selectedLayoutID, self.settings.customLayouts.count > 1 else { return }
+            self.settings.deleteCustomLayout(id: id)
+            self.selectedLayoutID = self.settings.activeCustomLayout?.id
+            self.renderDetailPane(.customLayouts)
+            self.refreshCustomLayoutUI()
+        }
+        deleteBtn.isEnabled = settings.customLayouts.count > 1
+
+        let templateRow = makeSettingRow(
+            title: L10n.tr("当前拖拽网格模板", "Active Grid Template"),
+            subtitle: L10n.tr("拖拽窗口按住触发键时呈现此布局网格", "Displayed when holding the grid modifier while dragging a window"),
+            trailing: makeHorizontalPair([layoutPopup, renameBtn, deleteBtn], spacing: 6)
+        )
+
+        let modPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        modPopup.controlSize = .regular
+        for m in CustomGridTriggerModifier.allCases { modPopup.addItem(withTitle: m.displayName) }
+        modPopup.target = self
+        modPopup.action = #selector(customGridModifierChanged(_:))
+        customGridModPopup = modPopup
+
+        let modRow = makeSettingRow(
+            title: L10n.tr("拖拽时显示网格触发键", "Drag Grid Trigger Modifier"),
+            subtitle: L10n.tr("拖动任意窗口时按住此修饰键，悬停目标区域后松手即吸附", "Hold this key while dragging a window to reveal & drop into custom zones"),
+            trailing: modPopup
+        )
+
+        // Live visual preview of the selected template
+        let preview = CustomLayoutPreviewView()
+        customLayoutPreview = preview
+        let previewRow = NSView()
+        previewRow.translatesAutoresizingMaskIntoConstraints = false
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        previewRow.addSubview(preview)
+        NSLayoutConstraint.activate([
+            previewRow.heightAnchor.constraint(equalToConstant: 138),
+            preview.centerXAnchor.constraint(equalTo: previewRow.centerXAnchor),
+            preview.centerYAnchor.constraint(equalTo: previewRow.centerYAnchor),
+            preview.widthAnchor.constraint(equalToConstant: 320),
+            preview.heightAnchor.constraint(equalToConstant: 112)
+        ])
+
+        addFullWidth(makeSectionGroup(
+            title: L10n.tr("布局模板与预览", "Template & Live Preview"),
+            rows: [templateRow, modRow, previewRow]
+        ), to: stack)
+
+        // Zones editor
+        let addZoneBtn = makeCompactButton(title: L10n.tr("添加区域", "Add Zone")) { [weak self] in
+            self?.addZoneToSelectedLayout()
+        }
+        let zonesHeaderRow = makeSettingRow(
+            title: L10n.tr("布局热区与快捷键", "Zones & Independent Shortcuts"),
+            subtitle: L10n.tr("以百分比定义各区域位置/大小（0–100%），并可为任意区域绑定全局快捷键", "Configure X/Y/W/H percentages (0–100%) and optional global shortcuts"),
+            trailing: addZoneBtn
+        )
+
+        let zonesHost = NSStackView()
+        zonesHost.orientation = .vertical
+        zonesHost.alignment = .leading
+        zonesHost.spacing = 0
+        zonesHost.translatesAutoresizingMaskIntoConstraints = false
+        customZonesHost = zonesHost
+
+        addFullWidth(makeSectionGroup(
+            title: L10n.tr("区域配置", "Zone Definitions"),
+            rows: [zonesHeaderRow, zonesHost]
+        ), to: stack)
+
+        return stack
+    }
+
+    // MARK: - Pane 5: Workspaces (Module 5)
+
+    private func buildWorkspacesPane() -> NSView {
+        let stack = makePaneStack()
+
+        if settings.workspaces.isEmpty {
+            let emptyCardRow = NSView()
+            emptyCardRow.translatesAutoresizingMaskIntoConstraints = false
+
+            let vStack = NSStackView()
+            vStack.orientation = .vertical
+            vStack.alignment = .centerX
+            vStack.spacing = 10
+            vStack.edgeInsets = NSEdgeInsets(top: 28, left: 24, bottom: 28, right: 24)
+            vStack.translatesAutoresizingMaskIntoConstraints = false
+
+            if let sym = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 32, weight: .light)) {
+                let iv = NSImageView(image: sym)
+                iv.contentTintColor = .secondaryLabelColor
+                vStack.addArrangedSubview(iv)
+            }
+
+            let title = NSTextField(labelWithString: L10n.tr("还没有保存的工作区", "No Workspaces Yet"))
+            title.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+            title.textColor = .labelColor
+            vStack.addArrangedSubview(title)
+
+            let desc = NSTextField(wrappingLabelWithString: L10n.tr(
+                "先将常用应用（如编辑器、浏览器、终端）排好版，点击下方按钮即可一键抓取当前桌面布局，后续可从菜单栏或快捷键一键恢复。",
+                "Arrange your windows the way you like, then capture your desktop into a one-click workspace preset with optional global shortcut."
+            ))
+            desc.font = NSFont.systemFont(ofSize: 12)
+            desc.textColor = .secondaryLabelColor
+            desc.alignment = .center
+            vStack.addArrangedSubview(desc)
+
+            let captureBtn = SettingsActionButton()
+            captureBtn.title = L10n.tr("从当前桌面创建工作区", "Capture Current Desktop")
+            captureBtn.bezelStyle = .rounded
+            captureBtn.keyEquivalent = "\r"
+            captureBtn.onClick = { [weak self] in
+                self?.captureCurrentDesktopIntoWorkspace()
+            }
+            vStack.addArrangedSubview(captureBtn)
+
+            emptyCardRow.addSubview(vStack)
+            pinEdges(vStack, to: emptyCardRow)
+
+            addFullWidth(makeSectionGroup(
+                title: L10n.tr("开始使用工作区", "Get Started"),
+                rows: [emptyCardRow]
+            ), to: stack)
+            return stack
+        }
+
+        if selectedWorkspaceID == nil || !settings.workspaces.contains(where: { $0.id == selectedWorkspaceID }) {
+            selectedWorkspaceID = settings.workspaces.first?.id
+        }
+
+        // Workspace management card
+        let wsPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        wsPopup.controlSize = .regular
+        wsPopup.target = self
+        wsPopup.action = #selector(workspaceSelectionChanged(_:))
+        workspacePopup = wsPopup
+
+        let applyBtn = makeCompactButton(title: L10n.tr("立即应用", "Apply Now")) { [weak self] in
+            guard let self, let ws = self.selectedWorkspace else { return }
+            WorkspaceOrchestrator.shared.applyWorkspace(ws)
+        }
+        let renameBtn = makeCompactButton(title: L10n.tr("重命名", "Rename")) { [weak self] in
+            self?.renameSelectedWorkspace()
+        }
+        let deleteBtn = makeCompactButton(title: L10n.tr("删除", "Delete")) { [weak self] in
+            guard let self, let id = self.selectedWorkspaceID else { return }
+            self.settings.deleteWorkspace(id: id)
+            self.selectedWorkspaceID = self.settings.workspaces.first?.id
+            self.renderDetailPane(.workspaces)
+            self.refreshWorkspacesUI()
+        }
+
+        let pickerRow = makeSettingRow(
+            title: L10n.tr("选择工作区", "Workspace"),
+            subtitle: L10n.tr("可在菜单栏或下方快捷键一键切换", "Trigger anytime from the menu bar or global shortcut"),
+            trailing: makeHorizontalPair([wsPopup, applyBtn, renameBtn, deleteBtn], spacing: 6)
+        )
+
+        let wsConflict = makeConflictBadge()
+        wsConflict.isHidden = true
+        workspaceConflictBadge = wsConflict
+
+        let wsKeycap = KeycapRecorderButton()
+        wsKeycap.onClick = { [weak self] in
+            guard let self, let id = self.selectedWorkspaceID else { return }
+            self.beginRecording(.workspace(workspaceID: id))
+        }
+        workspaceKeycap = wsKeycap
+
+        let wsClear = makeIconClearButton(tooltip: L10n.tr("清除快捷键", "Clear Shortcut")) { [weak self] in
+            guard let self, let id = self.selectedWorkspaceID else { return }
+            self.cancelShortcutRecording()
+            self.settings.setShortcut(nil, forWorkspaceID: id)
+            self.refreshWorkspacesUI()
+        }
+        workspaceClearBtn = wsClear
+
+        let shortcutRow = makeSettingRow(
+            title: L10n.tr("一键切换快捷键", "Activation Shortcut"),
+            subtitle: L10n.tr("绑定全局快捷键以随时恢复此工作区布局", "Bind a global hotkey to apply this workspace immediately"),
+            trailing: makeHorizontalPair([wsConflict, wsKeycap, wsClear], spacing: 8)
+        )
+
+        addFullWidth(makeSectionGroup(
+            title: L10n.tr("工作区配置", "Workspace Settings"),
+            rows: [pickerRow, shortcutRow]
+        ), to: stack)
+
+        // Rules list card
+        let addRuleBtn = makeCompactButton(title: L10n.tr("添加运行中应用…", "Add Running App…")) { [weak self] in
+            self?.showAddAppToWorkspaceMenu()
+        }
+        let rulesHeaderRow = makeSettingRow(
+            title: L10n.tr("包含的窗口规则", "Window Placement Rules"),
+            subtitle: L10n.tr("可按需调整每个应用的目标屏幕、分屏位置及自动启动选项", "Customize target display, layout area, and auto-launch per app"),
+            trailing: addRuleBtn
+        )
+
+        let rulesHost = NSStackView()
+        rulesHost.orientation = .vertical
+        rulesHost.alignment = .leading
+        rulesHost.spacing = 0
+        rulesHost.translatesAutoresizingMaskIntoConstraints = false
+        workspaceRulesHost = rulesHost
+
+        addFullWidth(makeSectionGroup(
+            title: L10n.tr("应用排版规则", "App Rules"),
+            rows: [rulesHeaderRow, rulesHost]
+        ), to: stack)
+
+        return stack
+    }
+
+    // MARK: - Pane 6: Exclusions & Privacy
 
     private func buildExclusionsAndPrivacyPane() -> NSView {
         let stack = makePaneStack()
 
-        // Accessibility Permission
         let axPill = PermissionStatusPill()
         axPermPill = axPill
         let axBtn = makeCompactButton(title: L10n.tr("前往授权", "Grant Access")) { [weak self] in
@@ -668,7 +1003,7 @@ public final class SettingsWindowController: NSWindowController {
         axPermButton = axBtn
         let axRow = makeSettingRow(
             title: L10n.tr("辅助功能 (Accessibility)", "Accessibility"),
-            subtitle: L10n.tr("必需权限：用于操控窗口位置/尺寸及监听拖拽贴边", "Required: controls window geometry and drag-to-edge detection"),
+            subtitle: L10n.tr("必需权限：用于操控窗口位置/尺寸、监听拖拽贴边及修饰键移缩", "Required: controls window geometry, drag-snap, and modifier move/resize"),
             trailing: makeHorizontalPair([axPill, axBtn], spacing: 8)
         )
 
@@ -677,7 +1012,6 @@ public final class SettingsWindowController: NSWindowController {
             rows: [axRow]
         ), to: stack)
 
-        // Excluded Apps
         let addRunningBtn = makeCompactButton(title: L10n.tr("添加运行中应用…", "Add Running App…")) { [weak self] in
             self?.showRunningAppsMenu()
         }
@@ -686,7 +1020,7 @@ public final class SettingsWindowController: NSWindowController {
         }
         let headerRow = makeSettingRow(
             title: L10n.tr("忽略以下应用", "Ignore These Applications"),
-            subtitle: L10n.tr("排除列表中的应用不会响应快捷键分屏或拖拽贴边吸附", "Apps listed here are skipped by both shortcuts and drag-to-snap"),
+            subtitle: L10n.tr("排除列表中的应用不会响应快捷键分屏、拖拽吸附或修饰键移缩", "Apps listed here are skipped by shortcuts, drag-snap, and modifier drag"),
             trailing: makeHorizontalPair([addRunningBtn, browseBtn], spacing: 6)
         )
 
@@ -702,7 +1036,6 @@ public final class SettingsWindowController: NSWindowController {
             rows: [headerRow, listHost]
         ), to: stack)
 
-        // About card
         let githubBtn = makeCompactButton(title: "GitHub") {
             if let url = URL(string: "https://github.com/pikecode/LumiSnap") {
                 NSWorkspace.shared.open(url)
@@ -728,11 +1061,15 @@ public final class SettingsWindowController: NSWindowController {
         refreshGeneralUI()
         refreshShortcutsUI()
         refreshSnapAndGapsUI()
+        refreshCustomLayoutUI()
+        refreshWorkspacesUI()
         refreshPrivacyUI()
     }
 
     private func refreshSidebarAlertDots() {
         sidebarRows[.shortcuts]?.alertColor = GlobalHotkeyManager.shared.failedActions.isEmpty ? nil : .systemRed
+        sidebarRows[.customLayouts]?.alertColor = GlobalHotkeyManager.shared.failedCustomZoneIDs.isEmpty ? nil : .systemRed
+        sidebarRows[.workspaces]?.alertColor = GlobalHotkeyManager.shared.failedWorkspaceIDs.isEmpty ? nil : .systemRed
         sidebarRows[.exclusionsAndPrivacy]?.alertColor = PermissionManager.hasAccessibilityPermission ? nil : .systemOrange
     }
 
@@ -750,7 +1087,7 @@ public final class SettingsWindowController: NSWindowController {
         let failed = GlobalHotkeyManager.shared.failedActions
         for action in SnapAction.allCases {
             let combo = settings.combo(for: action)
-            let isRec = (recordingAction == action)
+            let isRec = (recordingTarget == .snapAction(action))
             let text: String
             if isRec {
                 text = L10n.tr("请按组合键…", "Type shortcut…")
@@ -773,13 +1110,330 @@ public final class SettingsWindowController: NSWindowController {
         bottomEdgeSegmented?.selectedSegment = (settings.bottomEdgeMode == .bottomHalf) ? 0 : 1
         bottomEdgeSegmented?.isEnabled = settings.dragSnapEnabled
 
+        modifierMoveSwitch?.state = settings.modifierMoveEnabled ? .on : .off
+        if let mIdx = ModifierChordPreset.allCases.firstIndex(of: settings.modifierMovePreset) {
+            modifierMovePopup?.selectItem(at: mIdx)
+        }
+        modifierMovePopup?.isEnabled = settings.modifierMoveEnabled
+
+        modifierResizeSwitch?.state = settings.modifierResizeEnabled ? .on : .off
+        if let rIdx = ModifierChordPreset.allCases.firstIndex(of: settings.modifierResizePreset) {
+            modifierResizePopup?.selectItem(at: rIdx)
+        }
+        modifierResizePopup?.isEnabled = settings.modifierResizeEnabled
+
+        modifierRequireMouseSwitch?.state = settings.modifierDragRequiresMouseDown ? .on : .off
+        modifierRequireMouseSwitch?.isEnabled = settings.modifierMoveEnabled || settings.modifierResizeEnabled
+
         outerPaddingSlider?.doubleValue = Double(settings.outerPadding)
         outerPaddingValueLabel?.stringValue = "\(Int(settings.outerPadding)) pt"
         innerGapSlider?.doubleValue = Double(settings.innerGap)
         innerGapValueLabel?.stringValue = "\(Int(settings.innerGap)) pt"
         ignoreMaxPaddingSwitch?.state = settings.ignoreOuterPaddingWhenMaximized ? .on : .off
-
         gapDiagramView?.update(outerPadding: settings.outerPadding, innerGap: settings.innerGap)
+    }
+
+    private var selectedLayout: CustomLayoutTemplate? {
+        if let id = selectedLayoutID, let found = settings.customLayouts.first(where: { $0.id == id }) {
+            return found
+        }
+        return settings.activeCustomLayout
+    }
+
+    private func refreshCustomLayoutUI() {
+        guard let popup = customLayoutPopup else { return }
+        popup.removeAllItems()
+        for layout in settings.customLayouts {
+            popup.addItem(withTitle: layout.name)
+        }
+        if let current = selectedLayout,
+           let idx = settings.customLayouts.firstIndex(where: { $0.id == current.id }) {
+            popup.selectItem(at: idx)
+            customLayoutPreview?.update(template: current)
+            rebuildCustomZonesList(for: current)
+        }
+        if let mIdx = CustomGridTriggerModifier.allCases.firstIndex(of: settings.customGridModifier) {
+            customGridModPopup?.selectItem(at: mIdx)
+        }
+    }
+
+    private func rebuildCustomZonesList(for template: CustomLayoutTemplate) {
+        guard let host = customZonesHost else { return }
+        for v in host.arrangedSubviews {
+            host.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        customZoneKeycaps.removeAll()
+        customZoneClearButtons.removeAll()
+        customZoneConflictBadges.removeAll()
+
+        let failedZones = GlobalHotkeyManager.shared.failedCustomZoneIDs
+
+        for (index, zone) in template.zones.enumerated() {
+            if index > 0 {
+                let sep = makeInnerDivider()
+                host.addArrangedSubview(sep)
+                sep.widthAnchor.constraint(equalTo: host.widthAnchor).isActive = true
+            }
+            let row = makeCustomZoneRow(zone: zone, layout: template, isFailed: failedZones.contains(zone.id))
+            host.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: host.widthAnchor).isActive = true
+        }
+    }
+
+    private func makeCustomZoneRow(zone: CustomZone, layout: CustomLayoutTemplate, isFailed: Bool) -> NSView {
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        // Top line: zone name + shortcut controls + delete
+        let nameField = NSTextField(string: zone.name)
+        nameField.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        nameField.bezelStyle = .roundedBezel
+        nameField.controlSize = .small
+        nameField.translatesAutoresizingMaskIntoConstraints = false
+        nameField.widthAnchor.constraint(equalToConstant: 148).isActive = true
+
+        let badge = makeConflictBadge()
+        badge.isHidden = !isFailed
+        customZoneConflictBadges[zone.id] = badge
+
+        let keycap = KeycapRecorderButton()
+        let isRec = (recordingTarget == .customZone(layoutID: layout.id, zoneID: zone.id))
+        let keyText: String
+        if isRec {
+            keyText = L10n.tr("请按组合键…", "Type shortcut…")
+        } else if let c = zone.shortcut {
+            keyText = c.displayString
+        } else {
+            keyText = L10n.tr("无快捷键", "No Shortcut")
+        }
+        keycap.configure(text: keyText, isRecording: isRec, isEmpty: zone.shortcut == nil && !isRec)
+        keycap.onClick = { [weak self] in
+            self?.beginRecording(.customZone(layoutID: layout.id, zoneID: zone.id))
+        }
+        customZoneKeycaps[zone.id] = keycap
+
+        let clearBtn = makeIconClearButton(tooltip: L10n.tr("清除快捷键", "Clear Shortcut")) { [weak self] in
+            self?.cancelShortcutRecording()
+            self?.settings.setShortcut(nil, forCustomZoneID: zone.id, inLayoutID: layout.id)
+            self?.refreshCustomLayoutUI()
+        }
+        clearBtn.isEnabled = (zone.shortcut != nil)
+        clearBtn.alphaValue = (zone.shortcut != nil) ? 1.0 : 0.28
+        customZoneClearButtons[zone.id] = clearBtn
+
+        let delBtn = makeCompactButton(title: L10n.tr("删除", "Delete")) { [weak self] in
+            guard let self, var updated = self.selectedLayout, updated.zones.count > 1 else { return }
+            updated.zones.removeAll { $0.id == zone.id }
+            self.settings.upsertCustomLayout(updated)
+            self.refreshCustomLayoutUI()
+        }
+        delBtn.isEnabled = layout.zones.count > 1
+
+        let trailing = makeHorizontalPair([badge, keycap, clearBtn, delBtn], spacing: 6)
+        trailing.translatesAutoresizingMaskIntoConstraints = false
+
+        // Bottom line: X / Y / W / H % fields + Apply button
+        let xField = makePercentField(Int((zone.normalizedRect.x * 100).rounded()))
+        let yField = makePercentField(Int((zone.normalizedRect.y * 100).rounded()))
+        let wField = makePercentField(Int((zone.normalizedRect.width * 100).rounded()))
+        let hField = makePercentField(Int((zone.normalizedRect.height * 100).rounded()))
+
+        let saveBtn = makeCompactButton(title: L10n.tr("保存区域", "Save")) { [weak self] in
+            guard let self, var updated = self.selectedLayout,
+                  let idx = updated.zones.firstIndex(where: { $0.id == zone.id }) else { return }
+            let trimmed = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { updated.zones[idx].name = trimmed }
+            let nx = CGFloat(xField.doubleValue) / 100.0
+            let ny = CGFloat(yField.doubleValue) / 100.0
+            let nw = CGFloat(wField.doubleValue) / 100.0
+            let nh = CGFloat(hField.doubleValue) / 100.0
+            updated.zones[idx].normalizedRect = CustomLayoutHitTester.sanitizedRect(x: nx, y: ny, width: nw, height: nh)
+            self.settings.upsertCustomLayout(updated)
+            self.refreshCustomLayoutUI()
+        }
+
+        let geomRow = makeHorizontalPair([
+            makeSmallCaption("X%"), xField,
+            makeSmallCaption("Y%"), yField,
+            makeSmallCaption("W%"), wField,
+            makeSmallCaption("H%"), hField,
+            saveBtn
+        ], spacing: 6)
+        geomRow.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(nameField)
+        container.addSubview(trailing)
+        container.addSubview(geomRow)
+
+        NSLayoutConstraint.activate([
+            container.heightAnchor.constraint(equalToConstant: 76),
+
+            nameField.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            nameField.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+
+            trailing.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            trailing.centerYAnchor.constraint(equalTo: nameField.centerYAnchor),
+
+            geomRow.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            geomRow.topAnchor.constraint(equalTo: nameField.bottomAnchor, constant: 8)
+        ])
+
+        return container
+    }
+
+    private var selectedWorkspace: WorkspacePreset? {
+        if let id = selectedWorkspaceID, let found = settings.workspaces.first(where: { $0.id == id }) {
+            return found
+        }
+        return settings.workspaces.first
+    }
+
+    private func refreshWorkspacesUI() {
+        guard let popup = workspacePopup else { return }
+        popup.removeAllItems()
+        for ws in settings.workspaces {
+            popup.addItem(withTitle: "\(ws.name) (\(ws.rules.count))")
+        }
+        guard let ws = selectedWorkspace,
+              let idx = settings.workspaces.firstIndex(where: { $0.id == ws.id }) else {
+            return
+        }
+        popup.selectItem(at: idx)
+
+        let isRec = (recordingTarget == .workspace(workspaceID: ws.id))
+        let keyText: String
+        if isRec {
+            keyText = L10n.tr("请按组合键…", "Type shortcut…")
+        } else if let c = ws.shortcut {
+            keyText = c.displayString
+        } else {
+            keyText = L10n.tr("未设置", "Not Set")
+        }
+        workspaceKeycap?.configure(text: keyText, isRecording: isRec, isEmpty: ws.shortcut == nil && !isRec)
+        workspaceClearBtn?.isEnabled = (ws.shortcut != nil)
+        workspaceClearBtn?.alphaValue = (ws.shortcut != nil) ? 1.0 : 0.28
+        workspaceConflictBadge?.isHidden = !GlobalHotkeyManager.shared.failedWorkspaceIDs.contains(ws.id)
+
+        rebuildWorkspaceRulesList(for: ws)
+    }
+
+    private func rebuildWorkspaceRulesList(for workspace: WorkspacePreset) {
+        guard let host = workspaceRulesHost else { return }
+        for v in host.arrangedSubviews {
+            host.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+
+        if workspace.rules.isEmpty {
+            let emptyRow = NSView()
+            emptyRow.translatesAutoresizingMaskIntoConstraints = false
+            let lbl = NSTextField(labelWithString: L10n.tr("此工作区还没有窗口规则，点击上方添加应用。", "No rules yet. Click above to add an application."))
+            lbl.font = NSFont.systemFont(ofSize: 12)
+            lbl.textColor = .tertiaryLabelColor
+            lbl.translatesAutoresizingMaskIntoConstraints = false
+            emptyRow.addSubview(lbl)
+            NSLayoutConstraint.activate([
+                emptyRow.heightAnchor.constraint(equalToConstant: 44),
+                lbl.leadingAnchor.constraint(equalTo: emptyRow.leadingAnchor, constant: 14),
+                lbl.centerYAnchor.constraint(equalTo: emptyRow.centerYAnchor)
+            ])
+            host.addArrangedSubview(emptyRow)
+            emptyRow.widthAnchor.constraint(equalTo: host.widthAnchor).isActive = true
+            return
+        }
+
+        for (index, rule) in workspace.rules.enumerated() {
+            if index > 0 {
+                let sep = makeInnerDivider()
+                host.addArrangedSubview(sep)
+                sep.widthAnchor.constraint(equalTo: host.widthAnchor).isActive = true
+            }
+            let row = makeWorkspaceRuleRow(rule: rule, workspace: workspace)
+            host.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: host.widthAnchor).isActive = true
+        }
+    }
+
+    private func makeWorkspaceRuleRow(rule: WorkspaceWindowRule, workspace: WorkspacePreset) -> NSView {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let iconView = NSImageView()
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: rule.bundleIdentifier) {
+            iconView.image = NSWorkspace.shared.icon(forFile: url.path)
+        } else {
+            iconView.image = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)
+            iconView.contentTintColor = .secondaryLabelColor
+        }
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        let textStack = NSStackView()
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 1
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let nameLbl = NSTextField(labelWithString: rule.appName)
+        nameLbl.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        nameLbl.textColor = .labelColor
+        textStack.addArrangedSubview(nameLbl)
+
+        let detailLbl = NSTextField(labelWithString: "\(rule.displayTarget.displayLabel) · \(rule.rectDescription)")
+        detailLbl.font = NSFont.systemFont(ofSize: 11)
+        detailLbl.textColor = .secondaryLabelColor
+        textStack.addArrangedSubview(detailLbl)
+
+        // Display target quick toggle button
+        let displayBtn = makeCompactButton(title: rule.displayTarget == .primary ? L10n.tr("主屏", "Primary") : L10n.tr("副屏", "Secondary")) { [weak self] in
+            guard let self, var updated = self.selectedWorkspace,
+                  let idx = updated.rules.firstIndex(where: { $0.id == rule.id }) else { return }
+            updated.rules[idx].displayTarget = (updated.rules[idx].displayTarget == .primary) ? .secondary : .primary
+            self.settings.upsertWorkspace(updated)
+            self.refreshWorkspacesUI()
+        }
+
+        // Auto-launch toggle
+        let launchBtn = makeCompactButton(title: rule.launchIfNotRunning ? L10n.tr("自动启动: 开", "Auto-Launch: On") : L10n.tr("自动启动: 关", "Auto-Launch: Off")) { [weak self] in
+            guard let self, var updated = self.selectedWorkspace,
+                  let idx = updated.rules.firstIndex(where: { $0.id == rule.id }) else { return }
+            updated.rules[idx].launchIfNotRunning.toggle()
+            self.settings.upsertWorkspace(updated)
+            self.refreshWorkspacesUI()
+        }
+
+        let removeBtn = makeCompactButton(title: L10n.tr("移除", "Remove")) { [weak self] in
+            guard let self, var updated = self.selectedWorkspace else { return }
+            updated.rules.removeAll { $0.id == rule.id }
+            self.settings.upsertWorkspace(updated)
+            self.refreshWorkspacesUI()
+        }
+
+        let trailing = makeHorizontalPair([displayBtn, launchBtn, removeBtn], spacing: 6)
+        trailing.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(iconView)
+        row.addSubview(textStack)
+        row.addSubview(trailing)
+
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 50),
+
+            iconView.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14),
+            iconView.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+
+            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -10),
+            textStack.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+
+            trailing.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+            trailing.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+
+        return row
     }
 
     private func refreshPrivacyUI() {
@@ -789,7 +1443,6 @@ public final class SettingsWindowController: NSWindowController {
             text: hasAX ? L10n.tr("已授权", "Granted") : L10n.tr("未授权", "Required")
         )
         axPermButton?.title = hasAX ? L10n.tr("系统设置", "Settings") : L10n.tr("前往授权", "Grant Access")
-
         rebuildExcludedAppsList()
     }
 
@@ -897,8 +1550,7 @@ public final class SettingsWindowController: NSWindowController {
     // MARK: - Actions
 
     @objc private func toggleLaunchAtLogin(_ sender: NSSwitch) {
-        let wantOn = (sender.state == .on)
-        if let err = LaunchAtLoginManager.setEnabled(wantOn) {
+        if let err = LaunchAtLoginManager.setEnabled(sender.state == .on) {
             FloatingHUDToast.show(
                 L10n.tr("设置开机自启失败：\(err.localizedDescription)", "Launch at login failed: \(err.localizedDescription)"),
                 icon: "exclamationmark.triangle.fill",
@@ -918,61 +1570,225 @@ public final class SettingsWindowController: NSWindowController {
         selectPane(current)
     }
 
-    @objc private func toggleCycleShortcut(_ sender: NSSwitch) {
-        settings.cycleOnRepeatedShortcut = (sender.state == .on)
+    @objc private func toggleCycleShortcut(_ sender: NSSwitch) { settings.cycleOnRepeatedShortcut = (sender.state == .on) }
+    @objc private func toggleHUDFeedback(_ sender: NSSwitch) { settings.showHUDFeedback = (sender.state == .on) }
+    @objc private func toggleDragSnap(_ sender: NSSwitch) { settings.dragSnapEnabled = (sender.state == .on); refreshSnapAndGapsUI() }
+    @objc private func toggleSnapPreview(_ sender: NSSwitch) { settings.showSnapPreview = (sender.state == .on) }
+    @objc private func bottomEdgeModeChanged(_ sender: NSSegmentedControl) { settings.bottomEdgeMode = (sender.selectedSegment == 0) ? .bottomHalf : .thirds }
+    @objc private func outerPaddingChanged(_ sender: NSSlider) { settings.outerPadding = CGFloat(sender.doubleValue.rounded()); refreshSnapAndGapsUI() }
+    @objc private func innerGapChanged(_ sender: NSSlider) { settings.innerGap = CGFloat(sender.doubleValue.rounded()); refreshSnapAndGapsUI() }
+    @objc private func toggleIgnoreMaxPadding(_ sender: NSSwitch) { settings.ignoreOuterPaddingWhenMaximized = (sender.state == .on) }
+
+    @objc private func toggleModifierMove(_ sender: NSSwitch) { settings.modifierMoveEnabled = (sender.state == .on); refreshSnapAndGapsUI() }
+    @objc private func modifierMovePresetChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard idx >= 0 && idx < ModifierChordPreset.allCases.count else { return }
+        settings.modifierMovePreset = ModifierChordPreset.allCases[idx]
     }
 
-    @objc private func toggleHUDFeedback(_ sender: NSSwitch) {
-        settings.showHUDFeedback = (sender.state == .on)
+    @objc private func toggleModifierResize(_ sender: NSSwitch) { settings.modifierResizeEnabled = (sender.state == .on); refreshSnapAndGapsUI() }
+    @objc private func modifierResizePresetChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard idx >= 0 && idx < ModifierChordPreset.allCases.count else { return }
+        settings.modifierResizePreset = ModifierChordPreset.allCases[idx]
     }
 
-    @objc private func toggleDragSnap(_ sender: NSSwitch) {
-        settings.dragSnapEnabled = (sender.state == .on)
-        refreshSnapAndGapsUI()
+    @objc private func toggleModifierRequireMouse(_ sender: NSSwitch) {
+        settings.modifierDragRequiresMouseDown = (sender.state == .on)
     }
 
-    @objc private func toggleSnapPreview(_ sender: NSSwitch) {
-        settings.showSnapPreview = (sender.state == .on)
+    @objc private func customLayoutSelectionChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard idx >= 0 && idx < settings.customLayouts.count else { return }
+        let chosen = settings.customLayouts[idx]
+        selectedLayoutID = chosen.id
+        settings.activeCustomLayoutID = chosen.id
+        refreshCustomLayoutUI()
     }
 
-    @objc private func bottomEdgeModeChanged(_ sender: NSSegmentedControl) {
-        settings.bottomEdgeMode = (sender.selectedSegment == 0) ? .bottomHalf : .thirds
+    @objc private func customGridModifierChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard idx >= 0 && idx < CustomGridTriggerModifier.allCases.count else { return }
+        settings.customGridModifier = CustomGridTriggerModifier.allCases[idx]
     }
 
-    @objc private func outerPaddingChanged(_ sender: NSSlider) {
-        settings.outerPadding = CGFloat(sender.doubleValue.rounded())
-        refreshSnapAndGapsUI()
+    @objc private func workspaceSelectionChanged(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard idx >= 0 && idx < settings.workspaces.count else { return }
+        selectedWorkspaceID = settings.workspaces[idx].id
+        refreshWorkspacesUI()
     }
 
-    @objc private func innerGapChanged(_ sender: NSSlider) {
-        settings.innerGap = CGFloat(sender.doubleValue.rounded())
-        refreshSnapAndGapsUI()
+    // MARK: - Custom Layout & Workspace Prompt Helpers
+
+    private func createNewCustomLayout() {
+        guard let name = promptForText(
+            title: L10n.tr("新建自定义布局", "New Custom Layout"),
+            message: L10n.tr("输入布局名称（默认包含左右 50/50 两个区域，可自由编辑）", "Enter a layout name (starts with a 50/50 split you can customize)"),
+            defaultValue: L10n.tr("我的布局 \(settings.customLayouts.count + 1)", "My Layout \(settings.customLayouts.count + 1)")
+        ) else { return }
+
+        let template = CustomLayoutTemplate(
+            name: name,
+            zones: [
+                CustomZone(name: L10n.tr("左侧 50%", "Left 50%"), normalizedRect: NormalizedRect(x: 0, y: 0, width: 0.5, height: 1.0)),
+                CustomZone(name: L10n.tr("右侧 50%", "Right 50%"), normalizedRect: NormalizedRect(x: 0.5, y: 0, width: 0.5, height: 1.0))
+            ],
+            isBuiltIn: false
+        )
+        settings.upsertCustomLayout(template)
+        settings.activeCustomLayoutID = template.id
+        selectedLayoutID = template.id
+        renderDetailPane(.customLayouts)
+        refreshCustomLayoutUI()
     }
 
-    @objc private func toggleIgnoreMaxPadding(_ sender: NSSwitch) {
-        settings.ignoreOuterPaddingWhenMaximized = (sender.state == .on)
+    private func renameSelectedCustomLayout() {
+        guard var current = selectedLayout,
+              let name = promptForText(
+                title: L10n.tr("重命名布局", "Rename Layout"),
+                message: L10n.tr("输入新的布局名称：", "Enter a new name for this layout:"),
+                defaultValue: current.name
+              ) else { return }
+        current.name = name
+        settings.upsertCustomLayout(current)
+        refreshCustomLayoutUI()
     }
 
-    // MARK: - Shortcut Recording
+    private func addZoneToSelectedLayout() {
+        guard var current = selectedLayout else { return }
+        let newZone = CustomZone(
+            name: L10n.tr("区域 \(current.zones.count + 1)", "Zone \(current.zones.count + 1)"),
+            normalizedRect: NormalizedRect(x: 0.25, y: 0.15, width: 0.50, height: 0.70)
+        )
+        current.zones.append(newZone)
+        settings.upsertCustomLayout(current)
+        refreshCustomLayoutUI()
+    }
 
-    private func beginRecording(for action: SnapAction) {
-        if recordingAction == action {
+    public func captureCurrentDesktopIntoWorkspace() {
+        guard let name = promptForText(
+            title: L10n.tr("从当前桌面创建工作区", "Capture Current Desktop"),
+            message: L10n.tr("将自动采集当前所有可见窗口的应用、所在屏幕与相对位置：", "All visible standard windows across your displays will be captured:"),
+            defaultValue: L10n.tr("工作区 \(settings.workspaces.count + 1)", "Workspace \(settings.workspaces.count + 1)")
+        ) else { return }
+
+        guard let preset = WorkspaceOrchestrator.shared.captureCurrentDesktop(named: name) else {
+            FloatingHUDToast.show(
+                L10n.tr("未检测到可采集的可见窗口", "No visible standard windows found to capture"),
+                icon: "info.circle",
+                tint: .systemOrange,
+                duration: 2.0
+            )
+            return
+        }
+
+        settings.upsertWorkspace(preset)
+        selectedWorkspaceID = preset.id
+        if selectedPane == .workspaces {
+            renderDetailPane(.workspaces)
+            refreshWorkspacesUI()
+        }
+        FloatingHUDToast.show(
+            L10n.tr("已保存工作区「\(preset.name)」（\(preset.rules.count) 个窗口）", "Saved \"\(preset.name)\" (\(preset.rules.count) window(s))"),
+            icon: "checkmark.circle.fill",
+            tint: .systemGreen,
+            duration: 2.0
+        )
+    }
+
+    private func renameSelectedWorkspace() {
+        guard var ws = selectedWorkspace,
+              let name = promptForText(
+                title: L10n.tr("重命名工作区", "Rename Workspace"),
+                message: L10n.tr("输入新的工作区名称：", "Enter a new workspace name:"),
+                defaultValue: ws.name
+              ) else { return }
+        ws.name = name
+        settings.upsertWorkspace(ws)
+        refreshWorkspacesUI()
+    }
+
+    private func showAddAppToWorkspaceMenu() {
+        let menu = NSMenu()
+        let running = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
+            .sorted { ($0.localizedName ?? "").localizedCaseInsensitiveCompare($1.localizedName ?? "") == .orderedAscending }
+        for app in running {
+            guard let bid = app.bundleIdentifier else { continue }
+            let name = app.localizedName ?? bid
+            let item = NSMenuItem(title: name, action: #selector(addAppRuleToWorkspace(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = ExcludedAppEntry(bundleIdentifier: bid, displayName: name)
+            if let icon = app.icon?.copy() as? NSImage {
+                icon.size = NSSize(width: 16, height: 16)
+                item.image = icon
+            }
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    @objc private func addAppRuleToWorkspace(_ sender: NSMenuItem) {
+        guard let entry = sender.representedObject as? ExcludedAppEntry,
+              var ws = selectedWorkspace else { return }
+        ws.rules.append(WorkspaceWindowRule(
+            bundleIdentifier: entry.bundleIdentifier,
+            appName: entry.displayName,
+            displayTarget: .primary,
+            normalizedRect: NormalizedRect(x: 0, y: 0, width: 0.5, height: 1.0),
+            launchIfNotRunning: true
+        ))
+        settings.upsertWorkspace(ws)
+        refreshWorkspacesUI()
+    }
+
+    private func promptForText(title: String, message: String, defaultValue: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: L10n.tr("确定", "OK"))
+        alert.addButton(withTitle: L10n.tr("取消", "Cancel"))
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        input.stringValue = defaultValue
+        alert.accessoryView = input
+        alert.window.level = .floating
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = input
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let trimmed = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    // MARK: - Unified Shortcut Recording
+
+    private func beginRecording(_ target: RecordingTarget) {
+        if recordingTarget == target {
             cancelShortcutRecording()
             return
         }
         cancelShortcutRecording()
-        recordingAction = action
+        recordingTarget = target
         GlobalHotkeyManager.shared.suspend()
         refreshShortcutsUI()
+        refreshCustomLayoutUI()
+        refreshWorkspacesUI()
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, let target = self.recordingAction else { return event }
+            guard let self, let active = self.recordingTarget else { return event }
             if event.keyCode == 53 { // ESC
                 self.cancelShortcutRecording()
                 return nil
             }
             if let combo = KeyCombo.from(event: event) {
-                self.settings.setCombo(combo, for: target)
+                switch active {
+                case .snapAction(let action):
+                    self.settings.setCombo(combo, for: action)
+                case .customZone(let layoutID, let zoneID):
+                    self.settings.setShortcut(combo, forCustomZoneID: zoneID, inLayoutID: layoutID)
+                case .workspace(let workspaceID):
+                    self.settings.setShortcut(combo, forWorkspaceID: workspaceID)
+                }
                 self.cancelShortcutRecording()
                 return nil
             }
@@ -982,8 +1798,8 @@ public final class SettingsWindowController: NSWindowController {
     }
 
     private func cancelShortcutRecording() {
-        let wasRecording = (recordingAction != nil)
-        recordingAction = nil
+        let wasRecording = (recordingTarget != nil)
+        recordingTarget = nil
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
@@ -991,6 +1807,8 @@ public final class SettingsWindowController: NSWindowController {
         if wasRecording {
             GlobalHotkeyManager.shared.resume()
             refreshShortcutsUI()
+            refreshCustomLayoutUI()
+            refreshWorkspacesUI()
         }
     }
 
@@ -1027,10 +1845,9 @@ public final class SettingsWindowController: NSWindowController {
                 let item = NSMenuItem(title: name, action: #selector(excludeFromRunningMenu(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = ExcludedAppEntry(bundleIdentifier: bid, displayName: name)
-                if let icon = app.icon {
-                    let resized = icon.copy() as? NSImage
-                    resized?.size = NSSize(width: 16, height: 16)
-                    item.image = resized
+                if let icon = app.icon?.copy() as? NSImage {
+                    icon.size = NSSize(width: 16, height: 16)
+                    item.image = icon
                 }
                 menu.addItem(item)
             }
@@ -1264,6 +2081,24 @@ public final class SettingsWindowController: NSWindowController {
         return row
     }
 
+    private func makePercentField(_ value: Int) -> NSTextField {
+        let f = NSTextField(string: "\(value)")
+        f.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        f.alignment = .right
+        f.bezelStyle = .roundedBezel
+        f.controlSize = .small
+        f.translatesAutoresizingMaskIntoConstraints = false
+        f.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        return f
+    }
+
+    private func makeSmallCaption(_ text: String) -> NSTextField {
+        let lbl = NSTextField(labelWithString: text)
+        lbl.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        lbl.textColor = .secondaryLabelColor
+        return lbl
+    }
+
     private func makeGapSliderControl(action: Selector) -> (NSSlider, NSTextField, NSView) {
         let slider = NSSlider(value: 0, minValue: 0, maxValue: 24, target: self, action: action)
         slider.numberOfTickMarks = 7
@@ -1388,7 +2223,7 @@ private final class SettingsPanelWindow: NSWindow {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command, let ch = event.charactersIgnoringModifiers, let digit = Int(ch), digit >= 1 && digit <= 4 {
+        if flags == .command, let ch = event.charactersIgnoringModifiers, let digit = Int(ch), digit >= 1 && digit <= 6 {
             onSelectPaneIndex?(digit - 1)
             return true
         }
@@ -1419,7 +2254,6 @@ private final class SettingsActionButton: NSButton {
     }
 }
 
-/// Layer-backed NSView that automatically re-evaluates dynamic NSColors when macOS switches Light/Dark mode.
 private final class DynamicSurfaceView: NSView {
     private let backgroundProvider: (NSAppearance) -> NSColor
     private let borderProvider: ((NSAppearance) -> NSColor)?
@@ -1459,7 +2293,6 @@ private final class DynamicSurfaceView: NSView {
     }
 }
 
-/// Interactive miniature desktop diagram illustrating outer padding and inner gap live.
 private final class GapPreviewDiagramView: NSView {
     private var outerPadding: CGFloat = 0
     private var innerGap: CGFloat = 0
@@ -1475,7 +2308,6 @@ private final class GapPreviewDiagramView: NSView {
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let frameRect = bounds.insetBy(dx: 1, dy: 1)
 
-        // Screen bezel backdrop
         let bezelPath = NSBezierPath(roundedRect: frameRect, xRadius: 8, yRadius: 8)
         (isDark ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.05)).setFill()
         bezelPath.fill()
@@ -1483,7 +2315,6 @@ private final class GapPreviewDiagramView: NSView {
         bezelPath.lineWidth = 1
         bezelPath.stroke()
 
-        // Scale 0..24pt smoothly into miniature diagram (0..12pt visual padding/gap)
         let pad = (outerPadding / 24.0) * 11.0 + 3.0
         let gap = (innerGap / 24.0) * 10.0 + 1.5
         let usable = frameRect.insetBy(dx: pad, dy: pad)
@@ -1507,6 +2338,66 @@ private final class GapPreviewDiagramView: NSView {
             tileStroke.setStroke()
             p.lineWidth = 1
             p.stroke()
+        }
+    }
+}
+
+/// Visual miniature desktop diagram rendering all zones of a `CustomLayoutTemplate`.
+private final class CustomLayoutPreviewView: NSView {
+    private var template: CustomLayoutTemplate?
+
+    override var isFlipped: Bool { true }
+
+    func update(template: CustomLayoutTemplate) {
+        self.template = template
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let frameRect = bounds.insetBy(dx: 1, dy: 1)
+
+        let bezelPath = NSBezierPath(roundedRect: frameRect, xRadius: 9, yRadius: 9)
+        (isDark ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.045)).setFill()
+        bezelPath.fill()
+        NSColor.labelColor.withAlphaComponent(isDark ? 0.18 : 0.14).setStroke()
+        bezelPath.lineWidth = 1
+        bezelPath.stroke()
+
+        guard let template else { return }
+        let usable = frameRect.insetBy(dx: 6, dy: 6)
+        let palette: [NSColor] = [.systemBlue, .systemIndigo, .systemTeal, .systemPurple, .systemOrange]
+
+        for (idx, zone) in template.zones.enumerated() {
+            let r = zone.normalizedRect
+            let tileRect = NSRect(
+                x: usable.minX + r.x * usable.width,
+                y: usable.minY + r.y * usable.height,
+                width: r.width * usable.width,
+                height: r.height * usable.height
+            ).insetBy(dx: 2.5, dy: 2.5)
+            guard tileRect.width > 8, tileRect.height > 8 else { continue }
+
+            let color = palette[idx % palette.count]
+            let p = NSBezierPath(roundedRect: tileRect, xRadius: 5, yRadius: 5)
+            color.withAlphaComponent(isDark ? 0.30 : 0.18).setFill()
+            p.fill()
+            color.withAlphaComponent(isDark ? 0.85 : 0.65).setStroke()
+            p.lineWidth = 1.1
+            p.stroke()
+
+            let label = NSAttributedString(
+                string: zone.name,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
+                    .foregroundColor: NSColor.labelColor
+                ]
+            )
+            let sz = label.size()
+            if sz.width < tileRect.width - 6 && sz.height < tileRect.height - 4 {
+                label.draw(at: NSPoint(x: tileRect.midX - sz.width / 2, y: tileRect.midY - sz.height / 2))
+            }
         }
     }
 }
@@ -1596,19 +2487,9 @@ private final class SidebarTabRowView: NSView {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        updateVisualState()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        updateVisualState()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onClick?()
-    }
+    override func mouseEntered(with event: NSEvent) { isHovered = true; updateVisualState() }
+    override func mouseExited(with event: NSEvent) { isHovered = false; updateVisualState() }
+    override func mouseDown(with event: NSEvent) { onClick?() }
 
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -1694,19 +2575,9 @@ private final class KeycapRecorderButton: NSView {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onClick?()
-    }
+    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
+    override func mouseDown(with event: NSEvent) { onClick?() }
 
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
