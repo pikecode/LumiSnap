@@ -1,0 +1,83 @@
+import XCTest
+import AppKit
+@testable import LumiSnap
+@testable import LumiSnapCore
+
+@MainActor
+final class LumiSnapAppTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        _ = NSApplication.shared
+    }
+
+    func testAppDelegateMainMenuAndStatusMenuStructure() {
+        let delegate = AppDelegate()
+        delegate.setupMainMenu()
+
+        guard let mainMenu = NSApp.mainMenu else {
+            XCTFail("Expected implicit NSApp.mainMenu to be installed")
+            return
+        }
+        // App + Edit + Window
+        XCTAssertEqual(mainMenu.items.count, 3)
+        let editMenu = mainMenu.items[1].submenu
+        XCTAssertTrue(editMenu?.items.contains(where: { $0.keyEquivalent == "c" }) ?? false)
+        XCTAssertTrue(editMenu?.items.contains(where: { $0.keyEquivalent == "v" }) ?? false)
+        let windowMenu = mainMenu.items[2].submenu
+        XCTAssertTrue(windowMenu?.items.contains(where: { $0.keyEquivalent == "w" }) ?? false)
+
+        // Status menu uses native right-aligned key equivalents & section headers
+        delegate.rebuildMenu()
+        let items = delegate.statusMenu.items
+        XCTAssertGreaterThan(items.count, 10)
+        XCTAssertTrue(items.contains(where: { $0.isSectionHeader }), "Status menu must use native NSMenuItem.sectionHeader")
+        let leftItem = items.first(where: { ($0.representedObject as? SnapAction) == .leftHalf })
+        XCTAssertNotNil(leftItem)
+        XCTAssertFalse(leftItem?.keyEquivalent.isEmpty ?? true, "Snap menu items must bind native keyEquivalent")
+    }
+
+    func testSettingsWindowAllPanesLayoutInLightAndDark() {
+        let controller = SettingsWindowController.shared
+        guard let win = controller.window else {
+            XCTFail("Settings window should exist")
+            return
+        }
+
+        let renderDir = ProcessInfo.processInfo.environment["LUMISNAP_RENDER_SNAPSHOTS_DIR"]
+        for (modeName, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+            win.appearance = NSAppearance(named: appearanceName)
+            for pane in SettingsWindowController.Pane.allCases {
+                controller.selectPane(pane)
+                win.contentView?.layoutSubtreeIfNeeded()
+                XCTAssertEqual(controller.selectedPane, pane)
+                XCTAssertGreaterThan(win.frame.width, 700)
+                XCTAssertGreaterThan(win.frame.height, 500)
+
+                if let renderDir, let contentView = win.contentView {
+                    let bounds = contentView.bounds
+                    if let rep = contentView.bitmapImageRepForCachingDisplay(in: bounds) {
+                        contentView.cacheDisplay(in: bounds, to: rep)
+                        if let png = rep.representation(using: .png, properties: [:]) {
+                            let url = URL(fileURLWithPath: renderDir)
+                                .appendingPathComponent("settings_\(pane.rawValue)_\(modeName).png")
+                            try? png.write(to: url)
+                        }
+                    }
+                }
+            }
+        }
+        win.appearance = nil
+    }
+
+    func testSnapPreviewOverlayShowAndHideIncludingNegativeDisplay() {
+        let overlay = SnapPreviewOverlay.shared
+        overlay.show(
+            quartzFrame: CGRect(x: -2048, y: 25, width: 1024, height: 1127),
+            action: .leftHalf,
+            primaryHeight: 1152
+        )
+        XCTAssertTrue(overlay.isVisible)
+        overlay.hide(animated: false)
+        XCTAssertFalse(overlay.isVisible)
+    }
+}
