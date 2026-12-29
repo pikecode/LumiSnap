@@ -1,0 +1,115 @@
+name: Release LumiSnap
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0; leave blank to use VERSION file)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Print toolchain info
+        run: |
+          swift --version
+          xcodebuild -version || true
+          xcrun --show-sdk-version || true
+
+      - name: Resolve release version & tag
+        id: ver
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          FILE_VER="$(tr -d '[:space:]' < VERSION)"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="${INPUT_TAG:-v${FILE_VER}}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [[ ! "$FILE_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$TAG" != "v$FILE_VER" ]]; then
+            echo "::error::发布标签必须与 VERSION 中的版本号一致"
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$TAG" && [[ "$(git rev-list -n 1 "$TAG")" != "$GITHUB_SHA" ]]; then
+            echo "::error::已有标签指向其他提交"
+            exit 1
+          fi
+          CLEAN_VER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved TAG=${TAG}, APP_VERSION=${CLEAN_VER}"
+
+      - name: Run full test suite
+        run: swift test
+
+      - name: Build Universal App, DMG & SHA256
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -o pipefail
+          chmod +x scripts/bundle.sh scripts/generate_icon.swift
+          if ! ./scripts/bundle.sh --universal --dmg 2>&1 | tee /tmp/bundle.log; then
+            grep -E "error:|Error:|fatal|failed|No such|not found" /tmp/bundle.log | tail -n 15 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            tail -n 10 /tmp/bundle.log | while IFS= read -r line; do
+              echo "::warning::$line"
+            done
+            exit 1
+          fi
+          lipo dist/LumiSnap.app/Contents/MacOS/LumiSnap -verify_arch arm64 x86_64
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          DMG_FILE="$(ls dist/LumiSnap-${APP_VERSION}-universal.dmg | head -n 1)"
+          SHA_FILE="${DMG_FILE}.sha256"
+
+          (cd dist && shasum -a 256 -c "$(basename "$SHA_FILE")")
+          CHANGELOG_SECTION="$(awk -v tag="$TAG" '
+            $1 == "##" && $2 == "[" tag "]" { found=1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md)"
+          if [[ -z "$(echo "$CHANGELOG_SECTION" | tr -d '[:space:]')" ]]; then
+            echo "::error::CHANGELOG.md 缺少当前版本的更新内容"
+            exit 1
+          fi
+
+          INSTALL_FOOTER=$(cat <<'EOF'
+
+          ---
+          ### 安装说明（Apple Silicon & Intel 通用，需 macOS 14.0+）
+          1. 下载下方 `universal.dmg`（附 `.sha256` 校验文件），打开后将 `LumiSnap.app` 拖入 `Applications` 文件夹。
+          2. 安装前请核对来源和 SHA-256 校验值。若提示已损坏，请停止安装，重新下载或从源码构建。
+          3. 首次使用时，请在「系统设置 → 隐私与安全性 → 辅助功能」中打开 **LumiSnap** 开关即可立即生效。
+          EOF
+          )
+
+          NOTES="## LumiSnap $TAG 更新内容"$'\n'"$CHANGELOG_SECTION"$'\n'"$INSTALL_FOOTER"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::该版本已发布，保留已有安装包及校验文件"
+            exit 1
+          fi
+          gh release create "$TAG" "$DMG_FILE" "$SHA_FILE" \
+            --target "$GITHUB_SHA" \
+            --title "LumiSnap $TAG" \
+            --notes "$NOTES"

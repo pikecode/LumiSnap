@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Print Swift toolchain
+        run: |
+          swift --version
+          xcrun --show-sdk-version || true
+
+      - name: Run LumiSnapCore & AppKit test suite
+        run: swift test
+
+      - name: Build LumiSnap release binary
+        run: swift build -c release --product LumiSnap

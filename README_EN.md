@@ -1,0 +1,75 @@
+# LumiSnap
+
+**Free, open-source, 100% local offline native macOS window manager and workspace organizer.**
+
+[简体中文](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+Part of the **Lumi Suite** ([LumiBar](https://github.com/pikecode/LumiBar) · [LumiRest](https://github.com/pikecode/LumiRest) · [LumiShot](https://github.com/pikecode/LumiShot) · **LumiSnap**). Built with pure Swift and native AppKit with **zero third-party dependencies**, crafted to match macOS Sonoma / Sequoia Human Interface Guidelines.
+
+---
+
+## Key Features
+
+- **Drag-to-Edge Snapping & Frosted Glass Preview**: Drag any window toward screen edges, corners, or bottom-edge thirds to preview the snap area in a focusless dark frosted-glass overlay (respects *Reduce Motion*), with hysteresis anti-flicker and instant `ESC` cancel.
+- **Full Customizable Global Shortcuts**: Powered by Carbon `RegisterEventHotKey` for near-zero latency across halves, quarters, thirds, two-thirds, maximize, almost maximize, center, undo snap (restore), and multi-display moves. Supports repeated-press size cycling (`1/2 → 2/3 → 1/3`) and live conflict detection.
+- **Custom Snap Layouts & Drag Grid Overlay**: Includes built-in `30/70`, `65/35`, `1:2:1` (`25/50/25`) ultrawide 3-column, and `60/40` focus presets. Create and customize percentage zones visually with independent per-zone global shortcuts, or hold `⌥ Option` while dragging any window to drop directly onto a frosted custom grid.
+- **Modifier-Key Arbitrary Move & 9-Zone Resize**: Move any window (including background windows) by holding `⌃⌥` and moving the cursor anywhere inside the window—with seamless edge-snap linkage. Hold `⌃⌥⇧` to resize the nearest edge or corner based on a 3×3 grid. Includes an 8pt dead zone so hotkeys never accidentally nudge windows.
+- **One-Click Workspace Layouts**: Capture your current desktop arrangement across all connected displays into an editable workspace preset. Restore any workspace from the menu bar or a global shortcut, with optional auto-launch for closed apps and graceful fallback when external monitors disconnect.
+- **Outer Padding, Inner Gaps & App Exclusions**: Fine-tune outer screen padding (`0–24 pt`) and inter-window gaps (`0–24 pt`) with a live preview diagram and an option to ignore outer padding when maximizing. Exclude apps directly from the menu bar or Settings.
+- **Multi-Display & Electron Ready**: Engineered for negative-coordinate secondary displays (e.g. dual 4K layouts `-2048..0` + `0..2048`), vertically stacked displays, and mixed-DPI scaling. Includes the `AXEnhancedUserInterface` workaround for Chrome, VS Code, Slack, and Electron apps plus minimum-size overflow clamping.
+
+---
+
+## Installation
+
+### Option 1: Download Universal DMG (Recommended)
+
+Download the latest `LumiSnap-x.y.z-universal.dmg` (Apple Silicon `arm64` + Intel `x86_64`, requires **macOS 14.0+**) and `.sha256` from [GitHub Releases](https://github.com/pikecode/LumiSnap/releases):
+
+```bash
+shasum -a 256 -c LumiSnap-1.0.0-universal.dmg.sha256
+```
+
+1. Open the DMG and drag `LumiSnap.app` into `Applications`.
+2. Launch LumiSnap and look for the split-window icon in the menu bar.
+3. Grant Accessibility access in **System Settings → Privacy & Security → Accessibility**. Drag-to-snap and modifier move/resize activate automatically once granted.
+
+### Option 2: Build from Source
+
+Requires macOS 14+ and Xcode 15.3+ (Swift 5.10+):
+
+```bash
+git clone https://github.com/pikecode/LumiSnap.git
+cd LumiSnap
+swift test
+./scripts/bundle.sh --install          # Native release build + install to /Applications
+./scripts/bundle.sh --universal --dmg  # Universal Binary + DMG + SHA-256
+```
+
+---
+
+## Default Shortcuts
+
+All shortcuts can be customized, cleared, or reset in **Settings → Shortcuts**:
+
+| Category | Action | Default |
+| :--- | :--- | :--- |
+| **Halves** | Left / Right / Top / Bottom Half | `⌃⌥←` / `⌃⌥→` / `⌃⌥↑` / `⌃⌥↓` |
+| **Quarters** | Top Left / Top Right / Bottom Left / Bottom Right | `⌃⌥U` / `⌃⌥I` / `⌃⌥J` / `⌃⌥K` |
+| **Thirds** | First / Center / Last Third | `⌃⌥D` / `⌃⌥F` / `⌃⌥G` |
+| **Two-Thirds** | First Two Thirds / Last Two Thirds | `⌃⌥E` / `⌃⌥T` |
+| **Common** | Maximize / Almost Maximize / Center / Restore | `⌃⌥↩` / `⌃⌥⇧↩` / `⌃⌥C` / `⌃⌥⌫` |
+| **Multi-Display** | Next Display / Previous Display | `⌃⌥⌘→` / `⌃⌥⌘←` |
+| **Drag Grid** | Reveal Custom Layout Grid while dragging | Hold `⌥ Option` while dragging |
+| **Modifier Drag** | Move Window / 9-Zone Resize Window | Hold `⌃⌥` / `⌃⌥⇧` + move cursor |
+
+---
+
+## Privacy
+
+- **100% Local Offline**: No analytics, no telemetry, no cloud sync.
+- **Minimal Permissions**: Only requests macOS Accessibility access to inspect and adjust window bounds. Network access occurs solely when you explicitly click *Check for Updates* (GitHub Releases API over HTTPS).
+
+## License
+
+Released under the [MIT License](LICENSE).
