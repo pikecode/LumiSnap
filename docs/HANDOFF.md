@@ -1,31 +1,144 @@
-# LumiSnap 开发交接与启动指南
+# LumiSnap 跨机开发交接文档（无缝续接指南）
 
-> 新会话在 `/Users/peakom/work/LumiSnap` 打开后，先阅读本文件与 `docs/DESIGN_PLAN.md`，无需重复讨论产品方向，可直接按 Phase 1 开始搭建与实现。
+> **用途**：换到新 Mac 继续开发时，克隆仓库后让 AI 先阅读本文件与 `docs/DESIGN_PLAN.md`，即可零沟通成本直接无缝衔接后续迭代（v1.1+）。
 
-## 当前状态
+---
 
-- 项目目录 `/Users/peakom/work/LumiSnap` 已创建，尚未初始化 Git 与代码骨架。
-- 产品定位与 v1.0 需求已与用户全部确认完成，详见 `docs/DESIGN_PLAN.md`。
-- Git 提交作者请统一设置为：`pikecode <pikecode@users.noreply.github.com>`（与同级项目 `LumiShot`、`LumiBar`、`LumiRest` 保持一致）。
+## 1. 当前项目状态快照（截至 2026-12-30）
 
-## 已确认的关键决策
+| 项 | 当前值 |
+| :--- | :--- |
+| 项目名称 / Bundle ID | `LumiSnap` / `com.pikecode.LumiSnap` |
+| GitHub 仓库（推荐 SSH） | `git@github.com:pikecode/LumiSnap.git`（HTTPS: `https://github.com/pikecode/LumiSnap.git`） |
+| 当前版本 & 已发布 Release | **`v1.0.0`** — https://github.com/pikecode/LumiSnap/releases/tag/v1.0.0 |
+| Release 产物 | `LumiSnap-1.0.0-universal.dmg`（`arm64` + `x86_64`，2.4 MB）+ `.sha256` |
+| Git 作者规范（务必保持一致） | `pikecode <pikecode@users.noreply.github.com>` |
+| 系统与工具链要求 | macOS 14.0+，Xcode 15.3+ / Swift 5.10+（零第三方依赖） |
+| 自动化状态 | GitHub Actions `CI`（`main`）与 `Release LumiSnap`（`v1.0.0`）均已全绿通过 |
+| 本地测试状态 | `swift test` 共 **33/33 通过，0 编译警告** |
 
-1. **产品命名与定位**：`LumiSnap`（`com.pikecode.LumiSnap`），轻量全能型 macOS 原生分屏工具（对标 Magnet + Rectangle Pro）。
-2. **v1.0 核心范围（全部确认纳入）**：
-   - 拖拽窗口贴边吸附 + 原生毛玻璃落点预览
-   - 全套可自定义快捷键（二分/三分/四分/居中/最大化/还原/跨屏）
-   - 窗口外边距 & 间隙调节（Gap）+ 黑名单应用排除
-   - 自定义分屏布局模板与热区（如 30/70、三栏 1:2:1）
-   - 一键工作区布局（支持一键抓取当前桌面布局与一键恢复）
-   - 修饰键随时拖拽移动/缩放窗口（无需瞄准标题栏或 1px 边缘）
-3. **视觉与交互基线**：
-   - 严格遵循 macOS Sonoma / Sequoia 原生 HIG，延续同级项目 `/Users/peakom/work/LumiShot` 已验证的 Apple 系统设置毛玻璃侧边栏偏好窗口、原生右对齐快捷键菜单栏（`NSMenuItem.sectionHeader` + `keyEquivalent`）、Keycap 录制胶囊、SF Symbols 状态胶囊（不用 Emoji）与隐式 `NSApp.mainMenu`。
-   - 开发时可直接参考 `/Users/peakom/work/LumiShot/Sources/LumiShot/SettingsWindow.swift`、`/Users/peakom/work/LumiShot/Sources/LumiShot/AppDelegate.swift` 与 `/Users/peakom/work/LumiShot/scripts/bundle.sh` 复用成熟组件风格与打包脚本模式。
-4. **目标实测环境特征**：
-   - macOS 15.8.3，双 4K Retina 显示器（主屏 `0..2048`，副屏在左侧 `-2048..0`），务必确保负坐标、多屏跨屏与 Electron/Chrome `AXEnhancedUserInterface` 兼容一次到位。
+### 已完成的 v1.0.0 里程碑提交历史
 
-## 新窗口起步顺序
+- `30a8146` — **Phase 1 (MVP 核心闭环)**：核心几何引擎、19 个内置分屏动作、拖拽贴边吸附 + 毛玻璃落点预览、Carbon 全局快捷键、Padding/Gap、应用黑名单、Apple 风格菜单栏与侧边栏设置窗
+- `54b5a7e` — **Phase 2 (高阶效率能力)**：自定义分屏布局模板与拖拽网格浮窗、修饰键任意位置移动（`⌃⌥`）与九宫格缩放（`⌃⌥⇧`）、一键工作区抓取与恢复
+- `3a7be85` / Tag `v1.0.0` — **Phase 3 (开源文档与发版流水线)**：三屏/叠放/接缝/Dock/重启持久化回归测试、中英文档（`README.md`/`README_EN.md`/`CHANGELOG.md`/`CONTRIBUTING.md`/`SECURITY.md`）、GitHub Actions `ci.yml` & `release.yml`、Universal DMG 验证与正式发版
 
-1. 读取 `docs/DESIGN_PLAN.md`，确认全部模块拆分与避坑清单。
-2. 执行 **Phase 1** 搭建：初始化 git 与 Swift Package（`LumiSnapCore` + `LumiSnap` + `LumiSnapTests`）、核心几何与贴边检测引擎（含单测）、`AXUIElement` 窗口控制、拖拽吸附与毛玻璃预览、全套快捷键、Gap 与黑名单、Apple 风格菜单栏与设置窗口。
-3. 通过 `swift test` 与 Release 构建后，用 `./scripts/bundle.sh --install` 安装 `/Applications/LumiSnap.app` 交付用户进行 Phase 1 真机体验，随后继续 Phase 2（自定义布局 + 修饰键移缩 + 一键工作区）。
+---
+
+## 2. 新电脑环境搭建与常用命令
+
+### 2.1 克隆与配置 Git 作者
+
+```bash
+git clone git@github.com:pikecode/LumiSnap.git
+cd LumiSnap
+git config user.name "pikecode"
+git config user.email "pikecode@users.noreply.github.com"
+```
+
+> **注意**：
+> 1. 优先使用 **SSH 远程地址**（`git@github.com:pikecode/LumiSnap.git`），HTTPS OAuth Token 若无 `workflow` scope 会被 GitHub 拒绝推送 `.github/workflows/` 修改。
+> 2. 若本机 Shell 环境变量中设置了 `GIT_AUTHOR_NAME` / `GIT_COMMITTER_NAME`，提交时记得用 `env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL git commit ...`，避免污染作者信息。
+
+### 2.2 开发、测试、UI 截图复核与打包命令
+
+```bash
+# 运行全部 33 个单元测试与 AppKit 集成测试
+swift test
+
+# 运行测试并导出全部 6 个偏好设置页的浅色/深色 PNG 截图用于肉眼复核布局
+LUMISNAP_RENDER_SNAPSHOTS_DIR=/tmp/lumisnap-ui swift test
+
+# 构建当前架构 Release 并直接安装到 /Applications/LumiSnap.app
+./scripts/bundle.sh --install
+
+# 构建 Universal Binary (arm64 + x86_64) + DMG + SHA-256（用于发版前本地验证）
+./scripts/bundle.sh --universal --dmg
+lipo dist/LumiSnap.app/Contents/MacOS/LumiSnap -verify_arch arm64 x86_64
+```
+
+首次在新 Mac 运行 `/Applications/LumiSnap.app` 时，需在「**系统设置 → 隐私与安全性 → 辅助功能**」中勾选 `LumiSnap`，授权后拖拽监听会自动激活。
+
+---
+
+## 3. 代码架构与文件地图
+
+```text
+LumiSnap/
+├── Package.swift                             # swift-tools-version: 5.10, macOS 14.0+, 零第三方依赖
+├── VERSION                                   # 单一版本事实来源（当前 1.0.0）
+├── CHANGELOG.md                              # 发版流水线会自动提取对应 ## [vX.Y.Z] 段落
+├── README.md / README_EN.md / CONTRIBUTING.md / SECURITY.md / LICENSE
+├── .github/workflows/
+│   ├── ci.yml                                # main push/PR: swift test + release build
+│   └── release.yml                           # tag v*: 校验 VERSION/CHANGELOG -> test -> Universal DMG -> GitHub Release
+├── scripts/
+│   ├── bundle.sh                             # --universal --dmg --install（含证书过期自动回退 ad-hoc）
+│   └── generate_icon.swift                   # 程序化生成 AppIcon.icns（蓝青渐变分屏图标）
+├── Sources/
+│   ├── LumiSnapCore/                         # 纯算法/几何/模型（Sendable，零 UI 副作用）
+│   │   ├── LayoutGeometry.swift              # AppKit↔Quartz 换算、CSS-Grid 式 Padding/Gap、负坐标多屏、跨屏映射、最小尺寸防溢出
+│   │   ├── SnapAction.swift                  # 19 个内置分屏动作、默认快捷键、连按循环序列（1/2→2/3→1/3）
+│   │   ├── SnapZoneDetector.swift            # 四边/四角/底边（下半屏或三等分）热区命中 + 迟滞防抖（enter 14pt / exit 28pt）
+│   │   ├── CustomLayoutModel.swift           # 4 套内置自定义模板（30/70、65/35、1:2:1、60/40）+ CustomLayoutHitTester
+│   │   ├── ModifierDragModel.swift           # 修饰键组合精确匹配 + 九宫格缩放锚点与防翻转几何计算
+│   │   ├── WorkspaceModel.swift              # 工作区模型 + WorkspaceMatcher（捕获当前窗口与断屏回落解析）
+│   │   ├── WindowHistoryStore.swift          # Undo Snap 原始尺寸栈（连续分屏保留最初 Frame）+ LRU 200 上限
+│   │   ├── ShortcutModel.swift               # KeyCombo、AppSettingsStore（UserDefaults 持久化 + 跨三域快捷键自动去重）
+│   │   ├── VersionComparator.swift           # 语义版本比较 + HTTPS GitHub 白名单校验
+│   │   └── L10n.swift                        # 零依赖中英双语本地化（key: lumisnap.appLanguage）
+│   └── LumiSnap/                             # 原生 AppKit UI 与系统控制层
+│       ├── main.swift                        # MainActor.assumeIsolated 入口
+│       ├── AppDelegate.swift                 # 单实例保护、隐式 mainMenu、原生右对齐菜单栏（含自定义布局/工作区/一键忽略前台）
+│       ├── AccessibilityWindowManager.swift  # AXUIElement 控制、Electron 修复、跨屏四步法、后台窗口命中、全桌面窗口枚举
+│       ├── DragSnapMonitor.swift             # 被动 .listenOnly CGEventTap：拖拽贴边 + 拖拽修饰键网格 + 修饰键移缩（8pt 死区）
+│       ├── SnapPreviewOverlay.swift          # 无焦点暗色毛玻璃单区预览 + 自定义多区网格浮窗（遵循减弱动态效果）
+│       ├── WorkspaceOrchestrator.swift       # 一键抓取当前桌面 + 批量排版（支持自动启动未运行应用并等待窗口就绪）
+│       ├── GlobalHotkeyManager.swift         # Carbon RegisterEventHotKey（内置 101+ / 自定义区域 1000+ / 工作区 2000+）+ 冲突追踪
+│       ├── SettingsWindow.swift              # Apple Sonoma/Sequoia 毛玻璃侧边栏 6 页偏好设置窗（通用/快捷键/吸附与移缩/自定义布局/工作区/排除与权限）
+│       ├── HUDToast.swift                    # 暗色锁定毛玻璃轻提示胶囊
+│       ├── PermissionManager.swift           # 辅助功能权限检查/请求/置顶引导弹窗
+│       ├── LaunchAtLoginManager.swift        # SMAppService + LaunchAgent plist 自动兜底
+│       └── UpdateChecker.swift               # GitHub Releases 检查更新（xctest 下安全回退 VERSION）
+└── Tests/
+    ├── LumiSnapTests/                        # 核心单测（LayoutGeometry/SnapZoneDetector/StoreAndModel/Phase2Engine/RegressionEdgeCases）
+    └── LumiSnapAppTests/                     # AppKit 菜单、6 页设置窗浅色/深色布局与快照导出、预览浮窗测试
+```
+
+---
+
+## 4. 必须遵守的架构红线与实战避坑（避免走回头路）
+
+1. **多屏坐标系红线**：
+   - AppKit 全局坐标原点在主屏左下角（Y 向上），Quartz / `AXUIElement` / `CGEvent` 原点在主屏左上角（Y 向下）。
+   - 永远通过 `LayoutGeometry.primaryDisplayHeight(from:)` 按 `frame.origin == .zero` 找主屏高度，**绝不假设 `screens.first` 是主屏或坐标非负**（实测环境存在左侧负坐标副屏 `-2048..0`）。
+2. **`AXUIElement` 与 `CGEventTap` 稳定性红线**：
+   - Chrome / VS Code / Slack / Electron 必须在操控窗口前临时关闭 `AXEnhancedUserInterface`，结束后恢复（跨屏/单次吸附在 `applyQuartzFrame` 中处理；修饰键连续移缩在 `beginInteractiveSession` / `endInteractiveSession` 中成对处理）。
+   - 跨不同分辨率显示器移动必须执行 `Size(不超目标) → Position → Size(最终) → Position → 回读校准防溢出`。
+   - `DragSnapMonitor` 必须保持 `.listenOnly`（绝不拦截卡死系统鼠标），修饰键移缩必须保留 **8pt 光标移动死区** 防止按 `⌃⌥←` 等快捷键时误拖动窗口；拖拽释放后保留约 `18ms` 延迟避免被 WindowServer 尾帧覆盖。
+3. **AppKit UI 与 Apple HIG 红线**：
+   - **垂直 `NSStackView` 避坑**：AppKit 中 `NSStackView.Alignment` 没有 `.width` 语义（`.width` 会误对齐到右侧），纵向栈必须用 `alignment = .leading` + `addFullWidth(_:to:)` 显式等宽约束。
+   - **分隔线避坑**：禁止零高度 `NSBox(boxType: .separator)`，统一用 `DynamicSurfaceView` + `heightAnchor == 1`。
+   - **状态图标与菜单**：禁用 Emoji 充当状态图标（用 SF Symbols + `PermissionStatusPill`）；菜单栏坚持 `NSMenuItem.sectionHeader` + 原生 `keyEquivalent` 右对齐；隐式 `NSApp.mainMenu` 保持 `Edit`/`Window` 原生快捷键可用；弹窗前务必 `NSApp.activate(ignoringOtherApps: true)` + `alert.window.level = .floating`。
+   - **UI 视觉复核**：凡改动 `SettingsWindow.swift`，务必用 `LUMISNAP_RENDER_SNAPSHOTS_DIR=/tmp/lumisnap-ui swift test` 渲染浅色/深色 PNG 肉眼复核后再交付。
+4. **测试与发版规范**：
+   - 新增偏好设置单测必须使用隔离 `UserDefaults(suiteName:)` 并 `defer { removePersistentDomain }`。
+   - 发新版本（如 `v1.1.0`）顺序：更新 `VERSION` → 在 `CHANGELOG.md` 顶部补充 `## [v1.1.0]` → `swift test` → 提交推送 `main` → 打 Annotated Tag `v1.1.0` 并 `git push origin v1.1.0` 触发自动发版。
+
+---
+
+## 5. 下一阶段（v1.1）候选优化方向
+
+v1.0.0 全量功能已上线，建议先在日常多屏环境试用后再挑选以下高价值项推进 v1.1：
+
+1. **双屏接缝处跨屏拖动防误触**：检测光标穿过双屏公共边界（如 `x = 0`）时的移动速度或增加 120–180ms 边缘停留阈值，避免单纯把窗口从副屏拖向主屏时接缝处短暂闪出预览框。
+2. **纯鼠标单手触发自定义布局网格**：拖拽窗口到屏幕顶部居中浮条时展开多套布局缩略图，无需左手按 `⌥ Option` 也能直接拖入自定义模板。
+3. **工作区规则可视化编辑与预览**：在「工作区」设置页支持单条规则的区域快捷下拉（左半屏/右半屏/左 2/3/最大化等）与工作区多屏缩略图预览。
+4. **配置 JSON 导入 / 导出**：一键导出与导入快捷键、间距、黑名单、自定义布局模板和工作区预设，方便多台 Mac 之间快速同步。
+5. **拖拽灵敏度与快捷微调**：增加边缘触发灵敏度滑块（`8–24 pt`）以及「窗口放大 / 缩小 10%」全局快捷键。
+
+---
+
+## 6. 在新电脑开启 AI 对话的无缝对接开场白（直接复制）
+
+> 请先阅读 `docs/HANDOFF.md` 和 `docs/DESIGN_PLAN.md`，确认当前 LumiSnap v1.0.0 的代码架构、规范红线和构建方式。接下来我想做 [填写你要改的 bug 或 v1.1 优化项]，请直接开始分析与实施。
