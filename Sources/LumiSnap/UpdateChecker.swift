@@ -12,7 +12,12 @@ public final class UpdateChecker {
            let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             return ver
         }
-        return "1.0.0"
+        // SwiftPM runs and tests have no application Info.plist.
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("VERSION")
+        return (try? String(contentsOf: file, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.0.0"
     }()
 
     private let releasesAPIURL = URL(string: "https://api.github.com/repos/pikecode/LumiSnap/releases/latest")!

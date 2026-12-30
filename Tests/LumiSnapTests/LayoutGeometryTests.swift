@@ -164,6 +164,57 @@ final class LayoutGeometryTests: XCTestCase {
         XCTAssertEqual(mapped.height, 875, accuracy: 1)
     }
 
+    func testConstrainedWindowStaysAgainstRequestedSide() throws {
+        let screen = DisplayDescriptor(
+            id: 1,
+            frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 0, y: 52, width: 1920, height: 1003)
+        )
+        let visible = LayoutGeometry.visibleQuartzFrame(for: screen, primaryHeight: 1080)
+        for action in [SnapAction.leftHalf, .rightHalf, .bottomRight] {
+            let target = try XCTUnwrap(LayoutGeometry.targetQuartzRect(
+                for: action, currentWindowQuartzFrame: .zero, in: screen, primaryHeight: 1080, gaps: .zero
+            ))
+            XCTAssertEqual(target.width, 960)
+            XCTAssertEqual(LayoutGeometry.calibratedQuartzOrigin(
+                for: action, target: target, actual: target, visibleQuartzFrame: visible
+            ), target.origin)
+
+            var actual = target
+            actual.size.width = 715
+            if action == .bottomRight { actual.size.height = 502 }
+            let origin = LayoutGeometry.calibratedQuartzOrigin(
+                for: action, target: target, actual: actual, visibleQuartzFrame: visible
+            )
+            XCTAssertEqual(origin.x, action == .leftHalf ? 0 : 1205)
+            XCTAssertEqual(origin.y, action == .bottomRight ? 526 : 25)
+        }
+    }
+
+    func testRightSnapPreservesPaddingAcrossConstrainedSizesAndCycles() throws {
+        let visible = LayoutGeometry.visibleQuartzFrame(for: leftSecondary, primaryHeight: 1152)
+        for cycle in 0..<3 {
+            let target = try XCTUnwrap(LayoutGeometry.targetQuartzRect(
+                for: .rightHalf, cycleIndex: cycle, currentWindowQuartzFrame: .zero,
+                in: leftSecondary, primaryHeight: 1152, gaps: GapConfiguration(outerPadding: 12, innerGap: 8)
+            ))
+            for difference: CGFloat in [-5, -1, 1, 100] {
+                var actual = target
+                actual.size.width += difference
+                let origin = LayoutGeometry.calibratedQuartzOrigin(
+                    for: .rightHalf, target: target, actual: actual, visibleQuartzFrame: visible
+                )
+                XCTAssertEqual(origin.x + actual.width, -12)
+                XCTAssertEqual(origin.y, target.minY)
+                XCTAssertEqual(LayoutGeometry.calibratedQuartzOrigin(
+                    for: nil, target: target, actual: actual, visibleQuartzFrame: visible
+                ), LayoutGeometry.clampQuartzOrigin(
+                    origin: actual.origin, actualSize: actual.size, visibleQuartzFrame: visible
+                ))
+            }
+        }
+    }
+
     func testClampQuartzOriginPreventsMinSizeOverflow() {
         let visible = CGRect(x: -2048, y: 25, width: 2048, height: 1127)
         // Requested right-third at x = -682, but app forced minWidth = 900 -> overflows x = 0!

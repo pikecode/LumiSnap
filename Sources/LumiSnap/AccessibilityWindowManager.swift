@@ -211,6 +211,7 @@ public final class AccessibilityWindowManager {
         let applied = applyQuartzFrame(
             targetRect,
             to: window,
+            action: action,
             crossDisplay: sourceDisplay.id != targetDisplay.id,
             clampToVisibleQuartz: dstVisible,
             allowResize: window.isResizable
@@ -514,6 +515,7 @@ public final class AccessibilityWindowManager {
     private func applyQuartzFrame(
         _ targetFrame: CGRect,
         to window: ManagedWindow,
+        action: SnapAction? = nil,
         crossDisplay: Bool,
         clampToVisibleQuartz: CGRect?,
         allowResize: Bool
@@ -562,25 +564,16 @@ public final class AccessibilityWindowManager {
             setPosition(targetFrame.origin, on: winEl)
         }
 
-        // Minimum window size overflow calibration
-        guard let actualSize = readSize(of: winEl),
-              let actualOrigin = readPosition(of: winEl) else {
-            return targetFrame
+        guard let actual = readQuartzFrame(of: winEl) else { return targetFrame }
+        guard let visible = clampToVisibleQuartz else { return actual }
+        let corrected = LayoutGeometry.calibratedQuartzOrigin(
+            for: action, target: targetFrame, actual: actual, visibleQuartzFrame: visible
+        )
+        guard abs(corrected.x - actual.minX) >= 1 || abs(corrected.y - actual.minY) >= 1 else {
+            return actual
         }
-
-        if let visible = clampToVisibleQuartz {
-            let clamped = LayoutGeometry.clampQuartzOrigin(
-                origin: actualOrigin,
-                actualSize: actualSize,
-                visibleQuartzFrame: visible
-            )
-            if abs(clamped.x - actualOrigin.x) > 1 || abs(clamped.y - actualOrigin.y) > 1 {
-                setPosition(clamped, on: winEl)
-                return CGRect(origin: clamped, size: actualSize)
-            }
-        }
-
-        return CGRect(origin: actualOrigin, size: actualSize)
+        setPosition(corrected, on: winEl)
+        return readQuartzFrame(of: winEl) ?? actual
     }
 
     // MARK: - Low-level AX Helpers

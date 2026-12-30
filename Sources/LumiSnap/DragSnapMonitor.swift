@@ -27,7 +27,7 @@ public final class DragSnapMonitor {
     private var lastFrameCheckTime: TimeInterval = 0
     private var dragStartTime: TimeInterval = 0
     private var isCancelled = false
-    private var activeMatch: SnapZoneMatch?
+    private var edgeState = DragSnapState()
     private var activeCustomHit: CustomLayoutHitTester.HitResult?
 
     // Modifier-key arbitrary Move / Resize state (Module 6)
@@ -192,6 +192,10 @@ public final class DragSnapMonitor {
             }
 
         case .leftMouseUp:
+            // Recheck the release point, including a final move skipped by the modifier throttle.
+            if edgeState.match != nil || edgeState.deadline != nil {
+                updateStandardEdgeSnapPreview(cursorQuartz: location)
+            }
             isLeftMouseDown = false
             if isModifierSessionActive {
                 endModifierSession(commitSnap: true)
@@ -206,9 +210,9 @@ public final class DragSnapMonitor {
                     endModifierSession(commitSnap: false)
                 }
             }
-            if keyCode == 0x35 && (isConfirmedWindowDrag || activeMatch != nil || activeCustomHit != nil) {
+            if keyCode == 0x35 && (isConfirmedWindowDrag || edgeState.match != nil || activeCustomHit != nil) {
                 isCancelled = true
-                activeMatch = nil
+                edgeState = DragSnapState()
                 activeCustomHit = nil
                 SnapPreviewOverlay.shared.hideAll(animated: true)
             }
@@ -367,7 +371,7 @@ public final class DragSnapMonitor {
         let window = modifierTargetWindow
         let originalFrame = modifierInitialFrame
         let restoreEnhanced = modifierRestoreEnhancedUI
-        let pendingMatch = activeMatch
+        let pendingMatch = edgeState.match
 
         modifierMode = .none
         modifierAnchorCursor = nil
@@ -375,7 +379,7 @@ public final class DragSnapMonitor {
         modifierInitialFrame = nil
         modifierRestoreEnhancedUI = false
         modifierEngaged = false
-        activeMatch = nil
+        edgeState = DragSnapState()
 
         SnapPreviewOverlay.shared.hideAll(animated: false)
 
@@ -482,7 +486,7 @@ public final class DragSnapMonitor {
         if settings.customGridModifier.matches(cgFlags: flags),
            let template = settings.activeCustomLayout,
            let display = LayoutGeometry.display(containingQuartzPoint: cursorQuartz, in: displays) {
-            activeMatch = nil
+            edgeState = DragSnapState()
             let hit = CustomLayoutHitTester.hitTest(
                 cursorQuartz: cursorQuartz,
                 displays: displays,
@@ -510,15 +514,30 @@ public final class DragSnapMonitor {
 
     private func updateStandardEdgeSnapPreview(cursorQuartz: CGPoint) {
         let displays = AccessibilityWindowManager.shared.currentDisplays()
-        guard !displays.isEmpty else { return }
+        guard !displays.isEmpty, AppSettingsStore.shared.dragSnapEnabled else {
+            edgeState = DragSnapState()
+            SnapPreviewOverlay.shared.hide(animated: false)
+            return
+        }
         let primaryH = LayoutGeometry.primaryDisplayHeight(from: displays)
         let settings = AppSettingsStore.shared
 
         let detector = SnapZoneDetector(bottomEdgeMode: settings.bottomEdgeMode)
-        let match = detector.detect(cursorQuartz: cursorQuartz, displays: displays, currentMatch: activeMatch)
+        let previous = edgeState
+        let now = ProcessInfo.processInfo.systemUptime
+        edgeState.update(at: cursorQuartz, displays: displays, detector: detector, now: now)
+        if let deadline = edgeState.deadline, deadline != previous.deadline {
+            // A stationary cursor generates no further drag events. A changed deadline invalidates this callback.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (deadline - now)) { [weak self] in
+                guard let self, self.edgeState.deadline == deadline,
+                      AppSettingsStore.shared.dragSnapEnabled,
+                      let point = CGEvent(source: nil)?.location else { return }
+                self.updateStandardEdgeSnapPreview(cursorQuartz: point)
+            }
+        }
 
-        if match != activeMatch {
-            activeMatch = match
+        let match = edgeState.match
+        if match != previous.match {
             if let match,
                let targetDisplay = displays.first(where: { $0.id == match.displayID }) {
                 if settings.showSnapPreview {
@@ -543,7 +562,7 @@ public final class DragSnapMonitor {
 
     private func handleStandardMouseUp() {
         let shouldSnap = isConfirmedWindowDrag && !isCancelled
-        let pendingMatch = activeMatch
+        let pendingMatch = edgeState.match
         let pendingCustom = activeCustomHit
         let draggedWindow = candidateWindow
         let originalFrame = initialWindowFrame
@@ -594,7 +613,7 @@ public final class DragSnapMonitor {
         lastFrameCheckTime = 0
         dragStartTime = 0
         isCancelled = false
-        activeMatch = nil
+        edgeState = DragSnapState()
         activeCustomHit = nil
     }
 }

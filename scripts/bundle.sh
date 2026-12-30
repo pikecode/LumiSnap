@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="LumiSnap"
-DEFAULT_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "1.0.0")"
+DEFAULT_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
 APP_VERSION="${APP_VERSION:-$DEFAULT_VERSION}"
 BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo "1")"
 BUNDLE_ID="com.pikecode.LumiSnap"
@@ -16,17 +16,20 @@ RES_DIR="$CONTENTS/Resources"
 UNIVERSAL=false
 CREATE_DMG=false
 INSTALL_APP=false
+NOTARIZE=false
 
 for arg in "$@"; do
   case "$arg" in
     --universal) UNIVERSAL=true ;;
     --dmg)       CREATE_DMG=true ;;
     --install)   INSTALL_APP=true ;;
+    --notarize)  NOTARIZE=true; CREATE_DMG=true ;;
     -h|--help)
-      echo "Usage: $0 [--universal] [--dmg] [--install]"
+      echo "Usage: $0 [--universal] [--dmg] [--install] [--notarize]"
       echo "  --universal  Build Universal Binary (Apple Silicon arm64 + Intel x86_64)"
-      echo "  --dmg        Create distributable .dmg disk image in dist/"
+      echo "  --dmg        Create a local .dmg disk image in dist/"
       echo "  --install    Install LumiSnap.app to /Applications/"
+      echo "  --notarize   Sign and notarize a DMG with Developer ID and NOTARY_PROFILE"
       exit 0
       ;;
     *)
@@ -35,6 +38,31 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+if [[ "$NOTARIZE" == true && -z "${NOTARY_PROFILE:-}" ]]; then
+  echo "Error: Set NOTARY_PROFILE to a notarytool keychain profile for --notarize." >&2
+  exit 1
+fi
+
+SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
+AUTO_SELECTED_IDENTITY=false
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  AUTO_SELECTED_IDENTITY=true
+  IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  if [[ "$CREATE_DMG" == "true" ]]; then
+    SIGN_IDENTITY="$(printf '%s\n' "$IDENTITIES" | awk -F'"' '/Developer ID Application/ {print $2; exit}' || true)"
+  else
+    for pattern in "Developer ID Application" "LumiSnap Local Dev" "Apple Development"; do
+      SIGN_IDENTITY="$(printf '%s\n' "$IDENTITIES" | awk -F'"' -v pat="$pattern" '$0 ~ pat {print $2; exit}' || true)"
+      [[ -n "$SIGN_IDENTITY" ]] && break
+    done
+  fi
+fi
+
+if [[ "$NOTARIZE" == true && ( -z "$SIGN_IDENTITY" || "$SIGN_IDENTITY" == "-" ) ]]; then
+  echo "Error: --notarize requires a valid Developer ID Application signing identity." >&2
+  exit 1
+fi
 
 cd "$ROOT_DIR"
 mkdir -p "$DIST_DIR"
@@ -107,37 +135,29 @@ cat > "$CONTENTS/Info.plist" <<EOF
 </plist>
 EOF
 
-SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
-AUTO_SELECTED_IDENTITY=false
-if [[ -z "$SIGN_IDENTITY" ]]; then
-  AUTO_SELECTED_IDENTITY=true
-  IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
-  if [[ "$CREATE_DMG" == "true" ]]; then
-    SIGN_IDENTITY="$(printf '%s\n' "$IDENTITIES" | awk -F'"' '/Developer ID Application/ {print $2; exit}' || true)"
-  else
-    for pattern in "Developer ID Application" "LumiSnap Local Dev" "Apple Development"; do
-      SIGN_IDENTITY="$(printf '%s\n' "$IDENTITIES" | awk -F'"' -v pat="$pattern" '$0 ~ pat {print $2; exit}' || true)"
-      [[ -n "$SIGN_IDENTITY" ]] && break
-    done
+if [[ "$NOTARIZE" == true ]]; then
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+  details="$(codesign -dv --verbose=4 "$APP_BUNDLE" 2>&1)"
+  if [[ "$details" != *"Authority=Developer ID Application:"* ]]; then
+    echo "Error: Distribution requires a Developer ID Application certificate." >&2
+    exit 1
   fi
-fi
-
-if [[ -n "$SIGN_IDENTITY" && "$SIGN_IDENTITY" != "-" ]]; then
+elif [[ -n "$SIGN_IDENTITY" && "$SIGN_IDENTITY" != "-" ]]; then
   echo "==> Code signing with identity: $SIGN_IDENTITY"
-  codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" "$APP_BUNDLE" 2>/dev/null \
-    || codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
-  if [[ "$AUTO_SELECTED_IDENTITY" == "true" ]]; then
+  codesign --force --options runtime --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+  if [[ "$AUTO_SELECTED_IDENTITY" == true ]]; then
     ASSESS_OUT="$(spctl --assess --type execute --verbose=4 "$APP_BUNDLE" 2>&1 || true)"
     if [[ "$ASSESS_OUT" == *"CSSMERR_TP_CERT_REVOKED"* || "$ASSESS_OUT" == *"CSSMERR_TP_CERT_EXPIRED"* ]]; then
-      echo "==> Warning: Auto-selected certificate is revoked or expired; falling back to ad-hoc signing..."
-      codesign --force --deep --sign - "$APP_BUNDLE"
+      echo "==> Auto-selected certificate expired or revoked. Using local ad-hoc signing."
+      codesign --force --sign - "$APP_BUNDLE"
     fi
   fi
 else
-  echo "==> Ad-hoc code signing..."
-  codesign --force --deep --sign - "$APP_BUNDLE"
+  echo "==> Local ad-hoc signature. Rebuilding may require granting Accessibility access again."
+  codesign --force --sign - "$APP_BUNDLE"
 fi
 
+codesign --verify --all-architectures --deep --strict "$APP_BUNDLE"
 echo "==> Designated requirement:"
 codesign -dr - "$APP_BUNDLE" 2>&1 || true
 echo "==> Binary architectures:"
@@ -147,7 +167,8 @@ if [[ "$CREATE_DMG" == "true" ]]; then
   DMG_STAGE="$DIST_DIR/dmg_stage"
   DMG_PATH="$DIST_DIR/${APP_NAME}-${APP_VERSION}-${ARCH_SUFFIX}.dmg"
   echo "==> Creating DMG image: $DMG_PATH..."
-  rm -rf "$DMG_STAGE" "$DMG_PATH"
+  rm -rf "$DMG_STAGE"
+  rm -f "$DMG_PATH" "${DMG_PATH}.sha256"
   mkdir -p "$DMG_STAGE"
   cp -R "$APP_BUNDLE" "$DMG_STAGE/"
   ln -s /Applications "$DMG_STAGE/Applications"
@@ -178,6 +199,24 @@ TXT
     fi
   done
   rm -rf "$DMG_STAGE"
+  if [[ "$NOTARIZE" == true ]]; then
+    codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
+    codesign --verify --strict "$DMG_PATH"
+    notary_args=(--keychain-profile "$NOTARY_PROFILE")
+    if [[ -n "${NOTARY_KEYCHAIN:-}" ]]; then
+      notary_args+=(--keychain "$NOTARY_KEYCHAIN")
+    fi
+    echo "==> Submitting signed DMG to Apple for notarization..."
+    response="$(xcrun notarytool submit "$DMG_PATH" "${notary_args[@]}" --wait --timeout 30m --output-format plist)"
+    if [[ "$(printf '%s' "$response" | plutil -extract status raw -)" != Accepted ]]; then
+      printf '%s\n' "$response" >&2
+      exit 1
+    fi
+    xcrun stapler staple "$DMG_PATH"
+    xcrun stapler validate "$DMG_PATH"
+    spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"
+  fi
+  # Stapling changes the DMG. Only hash the final file.
   shasum -a 256 "$DMG_PATH" | awk '{print $1 "  " "'"$(basename "$DMG_PATH")"'"}' > "${DMG_PATH}.sha256"
   (cd "$DIST_DIR" && shasum -a 256 -c "$(basename "$DMG_PATH").sha256")
   echo "==> DMG ready: $DMG_PATH"

@@ -1,17 +1,29 @@
 # LumiSnap
 
-**Free, open-source, 100% local offline native macOS window manager and workspace organizer.**
+**A free, open-source Mac window manager. Tile windows with shortcuts, save a layout, and restore it when you switch tasks.**
 
-[简体中文](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[简体中文](README.md) · [Download the latest release](https://github.com/pikecode/LumiSnap/releases/latest) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-Part of the **Lumi Suite** ([LumiBar](https://github.com/pikecode/LumiBar) · [LumiRest](https://github.com/pikecode/LumiRest) · [LumiShot](https://github.com/pikecode/LumiShot) · **LumiSnap**). Built with pure Swift and native AppKit with **zero third-party dependencies**, crafted to match macOS Sonoma / Sequoia Human Interface Guidelines.
+LumiSnap runs in the menu bar on Apple Silicon and Intel Macs with macOS 14 or later. Built with Swift and AppKit, it arranges windows locally and requires no account or third-party runtime dependencies.
+
+## Save a writing workspace
+
+1. Focus Safari and press `⌃⌥D` to put reference material in the left third. Switch to Notes and press `⌃⌥T` to give your draft the right two thirds.
+2. Choose **Workspaces → Capture Current Desktop** from the menu bar. Name it **Writing**. In Settings, remove any unwanted window rules and optionally assign a shortcut.
+3. Select **Writing** from the menu bar to arrange available windows. Each rule can also launch its app if needed.
+
+![Writing workspace with Safari in the left third and Notes in the right two thirds](docs/images/workspace-en.png)
+
+Workspaces store app and display assignments and window geometry. Each app manages its own tabs, files and editing position. App size limits can affect the final proportions.
+
+> The v1.0.1 source is in testing. The screenshot, shared-edge delay and system tiling check describe this build. See GitHub Releases for published installers.
 
 ---
 
 ## Key Features
 
 - **Drag-to-Edge Snapping & Frosted Glass Preview**: Drag any window toward screen edges, corners, or bottom-edge thirds to preview the snap area in a focusless dark frosted-glass overlay (respects *Reduce Motion*), with hysteresis anti-flicker and instant `ESC` cancel.
-- **Full Customizable Global Shortcuts**: Powered by Carbon `RegisterEventHotKey` for near-zero latency across halves, quarters, thirds, two-thirds, maximize, almost maximize, center, undo snap (restore), and multi-display moves. Supports repeated-press size cycling (`1/2 → 2/3 → 1/3`) and live conflict detection.
+- **Fully Customizable Global Shortcuts**: Powered by Carbon `RegisterEventHotKey` for near-zero latency across halves, quarters, thirds, two-thirds, maximize, almost maximize, center, undo snap (restore), and multi-display moves. Supports repeated-press size cycling (`1/2 → 2/3 → 1/3`) and live conflict detection.
 - **Custom Snap Layouts & Drag Grid Overlay**: Includes built-in `30/70`, `65/35`, `1:2:1` (`25/50/25`) ultrawide 3-column, and `60/40` focus presets. Create and customize percentage zones visually with independent per-zone global shortcuts, or hold `⌥ Option` while dragging any window to drop directly onto a frosted custom grid.
 - **Modifier-Key Arbitrary Move & 9-Zone Resize**: Move any window (including background windows) by holding `⌃⌥` and moving the cursor anywhere inside the window—with seamless edge-snap linkage. Hold `⌃⌥⇧` to resize the nearest edge or corner based on a 3×3 grid. Includes an 8pt dead zone so hotkeys never accidentally nudge windows.
 - **One-Click Workspace Layouts**: Capture your current desktop arrangement across all connected displays into an editable workspace preset. Restore any workspace from the menu bar or a global shortcut, with optional auto-launch for closed apps and graceful fallback when external monitors disconnect.
@@ -27,6 +39,7 @@ Part of the **Lumi Suite** ([LumiBar](https://github.com/pikecode/LumiBar) · [L
 Download the latest `LumiSnap-x.y.z-universal.dmg` (Apple Silicon `arm64` + Intel `x86_64`, requires **macOS 14.0+**) and `.sha256` from [GitHub Releases](https://github.com/pikecode/LumiSnap/releases):
 
 ```bash
+# Example for v1.0.0. Use the version you downloaded.
 shasum -a 256 -c LumiSnap-1.0.0-universal.dmg.sha256
 ```
 
@@ -45,6 +58,12 @@ swift test
 ./scripts/bundle.sh --install          # Native release build + install to /Applications
 ./scripts/bundle.sh --universal --dmg  # Universal Binary + DMG + SHA-256
 ```
+
+### Drag snapping and macOS window tiling
+
+Pause for about 150 ms at a shared display edge to preview and snap. Outer edges still respond immediately.
+
+On macOS 15 or later, use the menu bar to check system tiling if you see two previews or a window jumps. LumiSnap reads the relevant preferences and flags unknown settings for manual review. Turn off overlapping gestures in System Settings → Desktop & Dock → Windows, or pause LumiSnap drag snapping and the drag grid while keeping shortcuts.
 
 ---
 
@@ -67,7 +86,7 @@ All shortcuts can be customized, cleared, or reset in **Settings → Shortcuts**
 
 ## Privacy
 
-- **100% Local Offline**: No analytics, no telemetry, no cloud sync.
+- **Local processing** — Window titles may be read as fallback identifiers. Window information stays on your Mac. There is no telemetry or cloud sync.
 - **Minimal Permissions**: Only requests macOS Accessibility access to inspect and adjust window bounds. Network access occurs solely when you explicitly click *Check for Updates* (GitHub Releases API over HTTPS).
 
 ## License

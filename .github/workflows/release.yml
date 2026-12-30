@@ -56,23 +56,47 @@ jobs:
       - name: Run full test suite
         run: swift test
 
-      - name: Build Universal App, DMG & SHA256
+      - name: Sign and notarize Universal DMG
         env:
           APP_VERSION: ${{ steps.ver.outputs.version }}
+          DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        shell: bash
         run: |
-          set -o pipefail
-          chmod +x scripts/bundle.sh scripts/generate_icon.swift
-          if ! ./scripts/bundle.sh --universal --dmg 2>&1 | tee /tmp/bundle.log; then
-            grep -E "error:|Error:|fatal|failed|No such|not found" /tmp/bundle.log | tail -n 15 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
-            tail -n 10 /tmp/bundle.log | while IFS= read -r line; do
-              echo "::warning::$line"
-            done
-            exit 1
-          fi
+          set -euo pipefail
+          for key in DEVELOPER_ID_P12_BASE64 DEVELOPER_ID_P12_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Missing release secret $key"
+              exit 1
+            fi
+          done
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/lumisnap.XXXXXX")"
+          export NOTARY_KEYCHAIN="$signing_dir/release.keychain-db"
+          export NOTARY_PROFILE="LumiSnap"
+          cleanup() {
+            security delete-keychain "$NOTARY_KEYCHAIN" || true
+            rm -rf "$signing_dir"
+          }
+          trap cleanup EXIT
+          password="$(openssl rand -hex 32)"
+          security create-keychain -p "$password" "$NOTARY_KEYCHAIN"
+          security set-keychain-settings -lut 7200 "$NOTARY_KEYCHAIN"
+          security unlock-keychain -p "$password" "$NOTARY_KEYCHAIN"
+          printf '%s' "$DEVELOPER_ID_P12_BASE64" | base64 --decode > "$signing_dir/signing.p12"
+          security import "$signing_dir/signing.p12" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign -k "$NOTARY_KEYCHAIN"
+          rm "$signing_dir/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$NOTARY_KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$NOTARY_KEYCHAIN"
+          xcrun notarytool store-credentials "$NOTARY_PROFILE" --keychain "$NOTARY_KEYCHAIN" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
+          unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD DEVELOPER_ID_P12_PASSWORD DEVELOPER_ID_P12_BASE64 password
+          umask 022
+          ./scripts/bundle.sh --universal --notarize
           lipo dist/LumiSnap.app/Contents/MacOS/LumiSnap -verify_arch arm64 x86_64
-          ls -lh dist/
 
       - name: Publish GitHub Release
         env:

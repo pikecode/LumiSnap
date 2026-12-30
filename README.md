@@ -1,10 +1,22 @@
 # LumiSnap
 
-**免费开源、100% 本地离线的 macOS 原生窗口分屏与桌面排版工具**
+**免费开源的 Mac 窗口管理工具。用快捷键分屏，保存常用的桌面布局，切换任务后再一键恢复。**
 
-[English README](README_EN.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全反馈](SECURITY.md)
+[English README](README_EN.md) · [下载正式版](https://github.com/pikecode/LumiSnap/releases/latest) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全反馈](SECURITY.md)
 
-LumiSnap 是 **Lumi 系列**（[LumiBar](https://github.com/pikecode/LumiBar) · [LumiRest](https://github.com/pikecode/LumiRest) · [LumiShot](https://github.com/pikecode/LumiShot) · **LumiSnap**）的新成员，基于纯 Swift + 原生 AppKit 构建，**零第三方依赖**，严格遵循 macOS Sonoma / Sequoia 原生设计规范，兼顾极致响应速度与 Apple HIG 视觉质感。
+LumiSnap 常驻菜单栏，使用 Swift 和 AppKit 开发，支持 macOS 14 及以上版本、Apple Silicon 和 Intel Mac。窗口排版在本机完成，无需账号，也没有第三方运行依赖。
+
+## 一分钟搭好写作工作区
+
+1. 打开 Safari，按 `⌃⌥D` 将参考资料放在左侧 1/3。切到备忘录，按 `⌃⌥T` 将编辑区放在右侧 2/3。
+2. 打开菜单栏的「工作区布局」，选「从当前桌面创建工作区」，命名为「查资料写稿」。在偏好设置中移除不需要的窗口规则，也可以为工作区绑定快捷键。
+3. 下次写稿时，从菜单栏选择这个工作区。LumiSnap 会按规则放置可用窗口，也能按设置启动尚未运行的应用。
+
+![工作区示例，Safari 在左侧三分之一，备忘录在右侧三分之二](docs/images/workspace-zh.png)
+
+工作区保存应用、显示器和窗口位置。具体网页、文档及编辑进度由各应用管理。若应用限定了窗口宽度，实际比例可能会有差异。
+
+> 仓库中的 v1.0.1 处于测试阶段。截图与下文的接缝等待、系统平铺检查对应此版本。已发布的安装包请以 GitHub Releases 为准。
 
 ---
 
@@ -27,6 +39,7 @@ LumiSnap 是 **Lumi 系列**（[LumiBar](https://github.com/pikecode/LumiBar) ·
 前往 [GitHub Releases](https://github.com/pikecode/LumiSnap/releases) 下载最新 `LumiSnap-x.y.z-universal.dmg`（同时支持 Apple Silicon `arm64` 与 Intel `x86_64`，需 **macOS 14.0+**）及同名 `.sha256` 校验文件：
 
 ```bash
+# 以 v1.0.0 为例，请换成所下载的版本号
 shasum -a 256 -c LumiSnap-1.0.0-universal.dmg.sha256
 ```
 
@@ -45,6 +58,12 @@ swift test
 ./scripts/bundle.sh --install          # 构建当前架构并安装到 /Applications/LumiSnap.app
 ./scripts/bundle.sh --universal --dmg  # 构建 Universal Binary 与 .dmg + .sha256
 ```
+
+### 拖拽吸附与系统平铺
+
+多屏之间的公共边缘需要停留约 150 毫秒才会显示预览并吸附。屏幕外边缘仍即时响应。
+
+在 macOS 15 或更高版本上，如果拖拽时出现两套预览或窗口跳动，可从菜单栏检查系统平铺手势。LumiSnap 只读取相关开关，无法确认的选项会提示手动核对。可在「系统设置 → 桌面与程序坞 → 窗口」关闭重叠手势，也可暂停 LumiSnap 拖拽吸附和拖拽网格，保留快捷键。
 
 ---
 
@@ -72,7 +91,7 @@ Sources/
 ├── LumiSnapCore/                  # 纯几何/模型/状态算法（Sendable、零副作用、全量单测）
 │   ├── LayoutGeometry.swift       # AppKit↔Quartz 换算、Padding/Gap、负坐标多屏与最小尺寸校准
 │   ├── SnapAction.swift           # 内置 19 个分屏动作与连按循环序列
-│   ├── SnapZoneDetector.swift     # 四边/四角/底边热区检测 + 迟滞防抖
+│   ├── SnapZoneDetector.swift     # 热区检测、迟滞防抖与公共边缘停留计时
 │   ├── CustomLayoutModel.swift    # 自定义分屏模板预设与热区命中引擎
 │   ├── ModifierDragModel.swift    # 修饰键匹配与九宫格缩放几何
 │   ├── WorkspaceModel.swift       # 工作区预设与多屏捕获/回落匹配
@@ -83,6 +102,7 @@ Sources/
 └── LumiSnap/                      # 原生 AppKit UI 与系统服务层
     ├── AccessibilityWindowManager.swift  # AXUIElement 窗口操控 + Electron 修复 + 后台窗口命中
     ├── DragSnapMonitor.swift      # 被动 .listenOnly CGEventTap 拖拽吸附 + 自定义网格 + 修饰键移缩
+    ├── SystemTiling.swift         # 只读检查 macOS 平铺手势及冲突提示
     ├── SnapPreviewOverlay.swift   # 无焦点暗色毛玻璃落点预览 & 自定义布局网格浮窗
     ├── WorkspaceOrchestrator.swift# 一键抓取当前桌面 & 自动启动恢复工作区
     ├── GlobalHotkeyManager.swift  # Carbon 全局热键（内置动作 + 自定义区域 + 工作区）
@@ -95,7 +115,7 @@ Sources/
 
 ## 隐私说明
 
-- **100% 本地离线**：不收集任何遥测、窗口标题、应用使用记录或诊断信息。
+- **本地处理**：匹配窗口时可能读取标题作为备用标识。窗口信息留在本机，无遥测或云端同步。
 - **权限最小化**：仅申请 macOS「辅助功能」权限用于读写窗口位置/尺寸与响应拖拽热区，不申请屏幕录制或文件磁盘访问权限；仅在用户主动点击「检查更新」时访问 GitHub Releases API。
 
 ## 开源协议

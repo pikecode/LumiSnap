@@ -283,6 +283,26 @@ public enum LayoutGeometry {
         return CGRect(x: targetX, y: targetY, width: clampedW, height: clampedH)
     }
 
+    /// Preserve the requested outer edge when an app limits the width or resizes in steps.
+    /// Use the target edge so that padding and repeated-shortcut ratios are respected.
+    public static func calibratedQuartzOrigin(
+        for action: SnapAction?,
+        target: CGRect,
+        actual: CGRect,
+        visibleQuartzFrame: CGRect
+    ) -> CGPoint {
+        var origin = actual.origin
+        switch action {
+        case .rightHalf, .topRight, .bottomRight, .lastThird, .lastTwoThirds:
+            origin.x = target.maxX - actual.width
+        case .leftHalf, .topLeft, .bottomLeft, .firstThird, .firstTwoThirds:
+            origin.x = target.minX
+        default:
+            break
+        }
+        return clampQuartzOrigin(origin: origin, actualSize: actual.size, visibleQuartzFrame: visibleQuartzFrame)
+    }
+
     /// Post-resize minimum window size correction: if an app enforces a larger minimum width/height
     /// than requested and overflows past the visible screen's right or bottom edge, pull origin inward.
     public static func clampQuartzOrigin(

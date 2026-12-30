@@ -24,105 +24,102 @@ func renderIcon(size: Int) -> CGImage? {
     ctx.setAllowsAntialiasing(true)
     ctx.setShouldAntialias(true)
 
-    // macOS squircle-like rounded background
-    let inset = s * 0.08
-    let bgRect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
-    let corner = bgRect.width * 0.225
-    let bgPath = CGPath(roundedRect: bgRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
-
-    ctx.saveGState()
-    ctx.addPath(bgPath)
-    ctx.clip()
-
-    // Rich midnight indigo -> royal azure -> luminous sky gradient (harmonized with Lumi family)
-    let colors = [
-        CGColor(srgbRed: 0.09, green: 0.12, blue: 0.34, alpha: 1.0),
-        CGColor(srgbRed: 0.16, green: 0.36, blue: 0.86, alpha: 1.0),
-        CGColor(srgbRed: 0.24, green: 0.68, blue: 0.96, alpha: 1.0)
-    ] as CFArray
-    let locs: [CGFloat] = [0.0, 0.55, 1.0]
-    if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: locs) {
-        ctx.drawLinearGradient(
-            grad,
-            start: CGPoint(x: bgRect.minX, y: bgRect.minY),
-            end: CGPoint(x: bgRect.maxX, y: bgRect.maxY),
-            options: []
-        )
+    // Draw in a 1024-unit square, with positive Y pointing up.
+    let scale = s / 1024
+    ctx.scaleBy(x: scale, y: scale)
+    let compact = size <= 32
+    func pixel(_ n: CGFloat) -> CGFloat { (n * scale).rounded() / scale }
+    func color(_ rgb: Int, _ alpha: CGFloat = 1) -> CGColor {
+        CGColor(srgbRed: CGFloat(rgb >> 16) / 255,
+                green: CGFloat((rgb >> 8) & 255) / 255,
+                blue: CGFloat(rgb & 255) / 255, alpha: alpha)
+    }
+    func gradient(_ colors: [CGColor], from start: CGPoint, to end: CGPoint) {
+        let fill = CGGradient(colorsSpace: cs, colors: colors as CFArray, locations: nil)!
+        ctx.drawLinearGradient(fill, start: start, end: end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    }
+    func glow(_ center: CGPoint, radius: CGFloat, rgb: Int, alpha: CGFloat) {
+        let colors = [color(rgb, alpha), color(rgb, alpha * 0.4), color(rgb, 0)]
+        let fill = CGGradient(colorsSpace: cs, colors: colors as CFArray, locations: nil)!
+        ctx.drawRadialGradient(fill, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
     }
 
-    // Soft radial luminous glow in upper right
-    let glowColors = [
-        CGColor(srgbRed: 0.62, green: 0.94, blue: 1.0, alpha: 0.36),
-        CGColor(srgbRed: 0.62, green: 0.94, blue: 1.0, alpha: 0.0)
-    ] as CFArray
-    if let glow = CGGradient(colorsSpace: cs, colors: glowColors, locations: [0, 1]) {
-        let center = CGPoint(x: bgRect.maxX * 0.82, y: bgRect.maxY * 0.82)
-        ctx.drawRadialGradient(glow, startCenter: center, startRadius: 0, endCenter: center, endRadius: bgRect.width * 0.6, options: [])
+    // Keep the rim inside the silhouette. Shadows in a bitmap context use device pixels.
+    func surface(_ path: CGPath, shadow: CGFloat, rim: CGFloat, draw: () -> Void) {
+        if !compact {
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -shadow * scale), blur: shadow * 1.8 * scale,
+                          color: color(0x031452, 0.42))
+            ctx.setFillColor(color(0x183FA6))
+            ctx.addPath(path)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        draw()
+        if !compact {
+            ctx.addPath(path)
+            ctx.setLineWidth(rim * 2)
+            ctx.replacePathWithStrokedPath()
+            ctx.clip()
+            let bounds = path.boundingBoxOfPath
+            gradient([color(0xFFFFFF, 0.85), color(0xFFFFFF, 0.12), color(0xFFFFFF, 0.4)],
+                     from: CGPoint(x: bounds.midX, y: bounds.maxY),
+                     to: CGPoint(x: bounds.midX, y: bounds.minY))
+        }
+        ctx.restoreGState()
     }
-    ctx.restoreGState()
 
-    // Subtle glass rim
-    ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.28))
-    ctx.setLineWidth(max(1.0, s * 0.014))
-    ctx.addPath(bgPath)
-    ctx.strokePath()
+    // Smooth corners with a longer transition into the straight edges.
+    let base = CGMutablePath()
+    let margin = compact ? pixel(88) : 100
+    let half = 512 - margin
+    base.move(to: CGPoint(x: 512, y: margin))
+    for quadrant in 0..<4 {
+        let transform = CGAffineTransform(translationX: 512, y: 512)
+            .rotated(by: CGFloat(quadrant) * .pi / 2)
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: x * half, y: y * half).applying(transform)
+        }
+        base.addLine(to: point(0.34, -1))
+        base.addCurve(to: point(0.873, -0.873), control1: point(0.63, -1), control2: point(0.768, -0.978))
+        base.addCurve(to: point(1, -0.34), control1: point(0.978, -0.768), control2: point(1, -0.63))
+        base.addLine(to: point(1, 0))
+    }
+    base.closeSubpath()
+    surface(base, shadow: 18, rim: 4) {
+        gradient([color(0x119FFF), color(0x1655EF), color(0x191BA8)],
+                 from: CGPoint(x: 280, y: 924), to: CGPoint(x: 720, y: 100))
+        glow(CGPoint(x: 118, y: 868), radius: 565, rgb: 0x67F7FF, alpha: 0.78)
+        glow(CGPoint(x: 860, y: 180), radius: 491, rgb: 0x974CFF, alpha: 0.74)
+        glow(CGPoint(x: 735, y: 806), radius: 401, rgb: 0x293AEE, alpha: 0.56)
+    }
 
-    // Inner magnetic split-pane composition (1 left tall pane + 2 stacked right panes)
-    let pad = s * 0.23
-    let gap = s * 0.052
-    let gridRect = CGRect(x: pad, y: pad, width: s - pad * 2, height: s - pad * 2)
-    let tileRadius = s * 0.050
-
-    let leftW = (gridRect.width - gap) * 0.48
-    let rightW = gridRect.width - gap - leftW
-    let rightH = (gridRect.height - gap) * 0.5
-
-    // Note: CoreGraphics origin is bottom-left
-    let leftPane = CGRect(x: gridRect.minX, y: gridRect.minY, width: leftW, height: gridRect.height)
-    let topRightPane = CGRect(x: gridRect.minX + leftW + gap, y: gridRect.minY + rightH + gap, width: rightW, height: rightH)
-    let bottomRightPane = CGRect(x: gridRect.minX + leftW + gap, y: gridRect.minY, width: rightW, height: rightH)
-
-    // Left hero window pane (crisp frosted white)
-    let leftPath = CGPath(roundedRect: leftPane, cornerWidth: tileRadius, cornerHeight: tileRadius, transform: nil)
-    ctx.setFillColor(CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.96))
-    ctx.addPath(leftPath)
-    ctx.fillPath()
-
-    // Subtle window traffic-light accent dots on top-left of hero pane (only visible at >= 64px)
-    if size >= 64 {
-        let dotR = s * 0.016
-        let dotY = leftPane.maxY - s * 0.055
-        let startX = leftPane.minX + s * 0.055
-        let dotColors: [CGColor] = [
-            CGColor(srgbRed: 0.20, green: 0.45, blue: 0.90, alpha: 0.45),
-            CGColor(srgbRed: 0.20, green: 0.45, blue: 0.90, alpha: 0.28)
-        ]
-        for (idx, dc) in dotColors.enumerated() {
-            let cx = startX + CGFloat(idx) * dotR * 2.9
-            ctx.setFillColor(dc)
-            ctx.fillEllipse(in: CGRect(x: cx - dotR, y: dotY - dotR, width: dotR * 2, height: dotR * 2))
+    // Align both sides of every gutter independently at small sizes.
+    let x = pixel(216), y = pixel(compact ? 220 : 240)
+    let gap = max(1 / scale, pixel(38))
+    let split = pixel(512 - gap / 2)
+    let right = split + gap
+    let radius: CGFloat = compact ? 48 : 58
+    func pane(_ rect: CGRect, _ colors: [CGColor]) {
+        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        surface(path, shadow: 15, rim: 5) {
+            gradient(colors, from: CGPoint(x: rect.minX, y: rect.maxY), to: CGPoint(x: rect.maxX, y: rect.minY))
+            if !compact {
+                // One continuous reflection across the three panes.
+                ctx.setFillColor(color(0xFFFFFF, 0.22))
+                ctx.fillEllipse(in: CGRect(x: -1040, y: 444, width: 2060, height: 1470))
+            }
         }
     }
-
-    // Top-right pane (translucent glass highlight)
-    let topRightPath = CGPath(roundedRect: topRightPane, cornerWidth: tileRadius, cornerHeight: tileRadius, transform: nil)
-    ctx.setFillColor(CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.56))
-    ctx.addPath(topRightPath)
-    ctx.fillPath()
-    ctx.setStrokeColor(CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.72))
-    ctx.setLineWidth(max(1.0, s * 0.014))
-    ctx.addPath(topRightPath)
-    ctx.strokePath()
-
-    // Bottom-right pane (snapping target dashed-feel glass frame with bright glow)
-    let bottomRightPath = CGPath(roundedRect: bottomRightPane, cornerWidth: tileRadius, cornerHeight: tileRadius, transform: nil)
-    ctx.setFillColor(CGColor(srgbRed: 0.45, green: 0.92, blue: 1.0, alpha: 0.30))
-    ctx.addPath(bottomRightPath)
-    ctx.fillPath()
-    ctx.setStrokeColor(CGColor(srgbRed: 0.85, green: 0.98, blue: 1.0, alpha: 0.95))
-    ctx.setLineWidth(max(1.2, s * 0.022))
-    ctx.addPath(bottomRightPath)
-    ctx.strokePath()
+    pane(CGRect(x: x, y: y, width: split - x, height: 1024 - 2 * y),
+         [color(0xFFFFFF), color(0xE3F4FF), color(0x96C6FF)])
+    pane(CGRect(x: right, y: right, width: 1024 - x - right, height: 1024 - y - right),
+         [color(0x9CFFFB), color(0x1DE5F9), color(0x0AABFF)])
+    pane(CGRect(x: right, y: y, width: 1024 - x - right, height: split - y),
+         [color(0xF6FFFF), color(0xD6E9FF), color(0xACBEFF)])
 
     return ctx.makeImage()
 }

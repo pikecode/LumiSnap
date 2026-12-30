@@ -6,6 +6,11 @@ import LumiSnapCore
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     public let statusMenu = NSMenu()
+    // Match the app icon's three panes, with a two-pane fallback on macOS 14.
+    private static let appSymbol: String = {
+        let panes = "inset.filled.lefthalf.topright.bottomright.rectangle"
+        return NSImage(systemSymbolName: panes, accessibilityDescription: nil) == nil ? "rectangle.split.2x1" : panes
+    }()
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         if let bundleID = Bundle.main.bundleIdentifier {
@@ -52,7 +57,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         } else {
             FloatingHUDToast.show(
                 L10n.tr("LumiSnap v\(UpdateChecker.currentVersion) 已就绪", "LumiSnap v\(UpdateChecker.currentVersion) Ready"),
-                icon: "rectangle.split.2x1",
+                icon: Self.appSymbol,
                 duration: 1.8
             )
         }
@@ -101,7 +106,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private func setupStatusBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            let img = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "LumiSnap")
+            let img = NSImage(systemSymbolName: Self.appSymbol, accessibilityDescription: "LumiSnap")
             img?.isTemplate = true
             button.image = img
         }
@@ -287,6 +292,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         )
         dragItem.state = store.dragSnapEnabled ? .on : .off
         menu.addItem(dragItem)
+        if let tiling = SystemTiling.current() {
+            let conflict = !tiling.enabled.isEmpty
+            menu.addItem(makeUtilityMenuItem(
+                title: conflict
+                    ? L10n.tr("系统平铺手势可能冲突…", "Possible Tiling Conflict…")
+                    : L10n.tr("检查系统平铺设置…", "Check System Tiling…"),
+                symbol: conflict ? "exclamationmark.triangle.fill" : "info.circle",
+                tint: conflict ? .systemOrange : nil,
+                action: #selector(checkSystemTiling)
+            ))
+        }
 
         let modDragItem = makeUtilityMenuItem(
             title: L10n.tr("修饰键移缩 (\(store.modifierMovePreset.shortSymbols) / \(store.modifierResizePreset.shortSymbols))", "Modifier Move/Resize (\(store.modifierMovePreset.shortSymbols))"),
@@ -433,6 +449,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     @objc private func requestAccessibilityAction() {
         PermissionManager.ensureAccessibilityPermissionWithAlert()
+    }
+
+    @objc private func checkSystemTiling() {
+        SystemTiling.current()?.showGuidance()
     }
 
     @objc private func toggleDragSnapAction() {

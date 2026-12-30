@@ -173,3 +173,62 @@ public struct SnapZoneDetector: Sendable {
         return SnapZoneMatch(action: matched, displayID: displayID, normalizedRect: rect)
     }
 }
+
+/// Per-drag state. Keep geometric hit testing immediate for previews outside a shared edge.
+public struct DragSnapState: Sendable {
+    public private(set) var match: SnapZoneMatch?
+    public private(set) var deadline: TimeInterval?
+    private var pending: SnapZoneMatch?
+
+    public init() {}
+
+    public mutating func update(
+        at point: CGPoint,
+        displays: [DisplayDescriptor],
+        detector: SnapZoneDetector,
+        now: TimeInterval
+    ) {
+        guard let hit = detector.detect(cursorQuartz: point, displays: displays, currentMatch: match) else {
+            self = Self()
+            return
+        }
+        if hit != match, detector.isSharedEdge(at: point, displayID: hit.displayID, displays: displays) {
+            if pending != hit {
+                pending = hit
+                deadline = now + 0.150
+            }
+            if let deadline, now < deadline {
+                match = nil
+                return
+            }
+        }
+        match = hit
+        pending = nil
+        deadline = nil
+    }
+}
+
+private extension SnapZoneDetector {
+    func isSharedEdge(at point: CGPoint, displayID: UInt32, displays: [DisplayDescriptor]) -> Bool {
+        guard displays.count > 1, let display = displays.first(where: { $0.id == displayID }) else {
+            return false
+        }
+        let height = LayoutGeometry.primaryDisplayHeight(from: displays)
+        let full = LayoutGeometry.fullQuartzFrame(for: display, primaryHeight: height)
+        let visible = LayoutGeometry.visibleQuartzFrame(for: display, primaryHeight: height)
+        // Adjacency uses physical screen bounds. Hit distances still account for the Dock and menu bar.
+        for other in displays where other.id != displayID {
+            let neighbor = LayoutGeometry.fullQuartzFrame(for: other, primaryHeight: height)
+            if point.y >= max(full.minY, neighbor.minY), point.y < min(full.maxY, neighbor.maxY) {
+                if full.minX == neighbor.maxX, point.x - visible.minX <= enterEdgeThreshold { return true }
+                if full.maxX == neighbor.minX, visible.maxX - point.x <= enterEdgeThreshold { return true }
+            }
+            if point.x >= max(full.minX, neighbor.minX), point.x < min(full.maxX, neighbor.maxX) {
+                let top = max(full.minY + enterEdgeThreshold, visible.minY + 4)
+                if full.minY == neighbor.maxY, point.y <= top { return true }
+                if full.maxY == neighbor.minY, visible.maxY - point.y <= enterEdgeThreshold { return true }
+            }
+        }
+        return false
+    }
+}

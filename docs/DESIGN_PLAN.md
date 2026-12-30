@@ -10,7 +10,7 @@
 | 项 | 约定值 |
 | :--- | :--- |
 | 项目名称 | `LumiSnap` |
-| 工作目录 | `/Users/peakom/work/LumiSnap` |
+| 当前实现与发布状态 | [开发交接](HANDOFF.md) · [更新日志](../CHANGELOG.md) |
 | Bundle ID | `com.pikecode.LumiSnap` |
 | Git 作者 | `pikecode <pikecode@users.noreply.github.com>` |
 | 协议 | MIT License |
@@ -79,16 +79,16 @@
 ```text
 LumiSnap/
 ├── Package.swift                      # swift-tools-version: 5.10, macOS 14.0+
-├── VERSION                            # 1.0.0（单一版本事实来源）
+├── VERSION                            # 唯一版本号来源
 ├── CHANGELOG.md
 ├── LICENSE                            # MIT
 ├── README.md / README_EN.md
 ├── CONTRIBUTING.md / SECURITY.md
 ├── .github/workflows/
-│   ├── ci.yml                         # swift run LumiSnapSelfTest + swift test + release build
-│   └── release.yml                    # tag v* 自动构建 Universal DMG + SHA256 + Release
+│   ├── ci.yml                         # swift test + release build
+│   └── release.yml                    # tag v* 构建、签名、公证并发布 Universal DMG 和 SHA-256
 ├── scripts/
-│   ├── bundle.sh                      # --universal --dmg --install（含证书过期回退 ad-hoc）
+│   ├── bundle.sh                      # --universal / --dmg / --install / --notarize
 │   └── generate_icon.swift            # 程序化绘制高质感 AppIcon.icns
 ├── Sources/
 │   ├── LumiSnapCore/                  # 纯算法/几何/模型（Sendable、零副作用、全量单测）
@@ -129,7 +129,7 @@ LumiSnap/
    - **用户实测环境有副屏在左侧（`x = -2048`）**，所有转换必须基于主屏（`frame.origin == .zero`）的高度 `primaryHeight` 计算，绝不能假设 `x >= 0` 或 `screens.first` 就是主屏。
 2. **`AXUIElement` 窗口操控稳定性**：
    - **Chrome / VS Code / Electron / Slack 修复**：移动/缩放前检查目标 App 的 `AXEnhancedUserInterface` 属性，若为 `true` 则先临时置为 `false`，完成 `Position → Size → Position` 三步设置后再恢复 `true`（否则窗口会慢动作或偏移）。
-   - **跨屏尺寸跳变处理**：跨不同大小屏幕移动窗口时，必须执行 `Size(不超目标屏) → Position → Size(最终目标)`，防止 macOS 边界约束把窗口卡回原屏。
+   - **跨屏尺寸跳变处理**：跨不同大小屏幕移动窗口时，必须执行 `Size(不超目标屏) → Position → Size(最终目标) → Position → 回读校准`，防止 macOS 边界约束把窗口卡回原屏。
    - **最小窗口尺寸校正**：设置完后回读实际 `AXSize`，若窗口因最小宽高限制超出屏幕右/下边界，自动向内修正 `AXPosition` 确保不溢出屏幕外。
 3. **AppKit UI 与 Apple HIG 质感红线（必守）**：
    - **隐式 `NSApp.mainMenu`**：纯代码启动必须配置 `Edit`（`⌘C/V/X/A/Z/⇧Z`）与 `Window`（`⌘W/⌘M`）菜单，确保所有输入框与窗口快捷键原生可用。

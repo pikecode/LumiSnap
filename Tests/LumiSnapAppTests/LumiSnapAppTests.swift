@@ -104,4 +104,27 @@ final class LumiSnapAppTests: XCTestCase {
         overlay.hideAll(animated: false)
         XCTAssertFalse(overlay.isGridVisible)
     }
+
+    func testBuiltInActionSymbolsResolve() {
+        for action in SnapAction.allCases {
+            XCTAssertNotNil(NSImage(systemSymbolName: action.symbolName, accessibilityDescription: nil), action.rawValue)
+        }
+    }
+
+    func testSystemTilingDistinguishesMissingSettingsFromEnabledGestures() {
+        let partial = SystemTiling(usesOptionGrid: true, preferences: [
+            "EnableTilingByEdgeDrag": true, "EnableTopTilingByEdgeDrag": false
+        ])
+        XCTAssertEqual(partial.enabled, [.sides])
+        XCTAssertEqual(partial.unknown, [.option])
+        let disabled = SystemTiling(usesOptionGrid: false, preferences: [
+            "EnableTilingByEdgeDrag": 0, "EnableTopTilingByEdgeDrag": false,
+            "EnableTilingOptionAccelerator": true
+        ])
+        XCTAssertTrue(disabled.enabled.isEmpty)
+        XCTAssertTrue(disabled.unknown.isEmpty)
+        let defaults = SystemTiling(usesOptionGrid: true, preferences: [:])
+        XCTAssertTrue(defaults.enabled.isEmpty)
+        XCTAssertEqual(defaults.unknown, [.sides, .top, .option])
+    }
 }

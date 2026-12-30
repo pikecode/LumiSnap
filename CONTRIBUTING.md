@@ -19,6 +19,29 @@ git diff --check
 
 ## 发布检查
 
-1. 确认 `VERSION` 为三段语义版本号，Git 标签为同版本的 `v主版本.次版本.修订号`，并在 `CHANGELOG.md` 中添加对应的 `## [vX.Y.Z]` 章节。
+1. 确认 `VERSION` 为三段语义版本号，Git 标签为同版本的 `v主版本.次版本.修订号`，并在 `CHANGELOG.md` 中添加对应的 `## [vX.Y.Z]` 章节。发布当天请把该章节的「未发布」改为实际发布日期。
 2. 执行 `./scripts/bundle.sh --universal --dmg`，检查 `dist/` 中的 `.dmg` 与 `.sha256` 校验结果，并运行 `lipo dist/LumiSnap.app/Contents/MacOS/LumiSnap -verify_arch arm64 x86_64`。
 3. 在真实多屏桌面环境核验辅助功能权限提示、拖拽贴边、自定义网格、修饰键移缩与工作区恢复后再推送发版标签。
+
+## 签名与公证
+
+日常安装用 `./scripts/bundle.sh --install`。可通过 `CODESIGN_IDENTITY` 固定本机钥匙串中的有效签名身份。证书不可用时，未指定身份的本地构建可使用临时签名，重新构建后可能需要重新授权辅助功能。`--universal --dmg` 仅供本机测试打包。
+
+正式分发需使用带私钥的 **Developer ID Application** 证书及 Apple 公证凭据。将证书导入钥匙串后，首次在终端交互式配置公证凭据。切勿把私钥或密码写进仓库。
+
+```bash
+xcrun notarytool store-credentials LumiSnap
+NOTARY_PROFILE=LumiSnap ./scripts/bundle.sh --universal --notarize
+```
+
+GitHub Actions 的 `Release LumiSnap` 需要在仓库 Actions Secrets 中配置以下值。
+
+| 名称 | 用途 |
+| --- | --- |
+| `DEVELOPER_ID_P12_BASE64` | 包含证书和私钥的加密 .p12 文件的 Base64 内容 |
+| `DEVELOPER_ID_P12_PASSWORD` | .p12 的导出密码 |
+| `APPLE_ID` | Apple 开发者账号 |
+| `APPLE_TEAM_ID` | 与签名身份匹配的团队 ID |
+| `APPLE_APP_SPECIFIC_PASSWORD` | Apple 账号的 App 专用密码 |
+
+发布任务使用临时钥匙串。只有签名、Apple 公证、票据装订、Gatekeeper 评估及 SHA-256 校验成功后才会发布。公证失败时可用 `xcrun notarytool log <提交ID> --keychain-profile LumiSnap` 查看本地提交记录。
