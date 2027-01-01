@@ -4,8 +4,8 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 开发版本 | `v1.0.1`，未发布。版本号以仓库根目录 `VERSION` 为准 |
-| 已发布版本 | [v1.0.0](https://github.com/pikecode/LumiSnap/releases/tag/v1.0.0)，对应提交 `3a7be85` |
+| 当前版本 | `v1.0.1`，版本号以仓库根目录 `VERSION` 为准 |
+| 发布入口 | [v1.0.1](https://github.com/pikecode/LumiSnap/releases/tag/v1.0.1) · [Homebrew 配方](https://github.com/pikecode/homebrew-tap/blob/main/Casks/lumisnap.rb) |
 | 应用标识 | `com.pikecode.LumiSnap` |
 | Git 作者 | `pikecode <pikecode@users.noreply.github.com>` |
 | 构建环境 | macOS 14+、Xcode 15.3+、Swift 5.10+，零第三方依赖 |
@@ -15,7 +15,7 @@
 
 ### v1.0.1 本地验收
 
-本轮代码变更在 `6f99878`，双语说明在 `742a087`。本机仅接一块显示器。多屏自动化测试使用模拟屏幕布局，Rosetta 测试使用转译环境。
+本轮代码变更在 `6f99878`，双语说明在 `742a087`。`92f1666` 增加默认临时签名发版与可选 Apple 公证。本机仅接一块显示器。多屏自动化测试使用模拟屏幕布局，Rosetta 测试使用转译环境。
 
 | 检查 | 结果 |
 | --- | --- |

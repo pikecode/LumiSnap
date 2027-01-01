@@ -16,7 +16,7 @@ LumiSnap is a Mac menu bar app by PikeCode, built with Swift and AppKit. Snap wi
 
 Workspaces store app and display assignments and window geometry. Each app manages its own tabs, files and editing position. App size limits can affect the final proportions.
 
-> The v1.0.1 source is in testing. The screenshot, shared-edge delay and system tiling check describe this build. See GitHub Releases for published installers.
+> v1.0.1 improves edge alignment for width-constrained windows and snapping between displays. Simulated layouts passed testing. Physical dual-display testing is still pending. See the [changelog](CHANGELOG.md).
 
 ---
 

@@ -2,7 +2,7 @@
 
 All notable changes to **LumiSnap** are documented in this file.
 
-## [v1.0.1] - 未发布
+## [v1.0.1] - 2027-01-01
 
 ### 修复与兼容性
 - 分屏后根据窗口实际宽度校准左右边缘，兼容固定宽度和按步长缩放的窗口。
@@ -10,6 +10,11 @@ All notable changes to **LumiSnap** are documented in this file.
 - 跨屏拖动经过两块屏幕的公共边界时，停留 150 毫秒才触发预览和吸附。外边缘仍即时响应。
 - macOS 15 及以上可从菜单栏检查系统平铺手势，按需暂停 LumiSnap 拖拽吸附或前往系统设置。
 - CI 增加 macOS 15 Intel 和 macOS 26 测试。默认发布临时签名版，发行说明标明公证状态。可选用 Developer ID 签名、Apple 公证与 Gatekeeper 检查。SHA-256 基于最终 DMG 生成。
+
+### 验证范围 / Test coverage
+多屏排列与接缝吸附已通过模拟布局测试。尚未在连接两台显示器的 Mac 上验证实际拖动和工作区恢复。
+
+Multi-display snapping was tested with simulated layouts. Dragging and workspace restoration on a physical dual-display setup remain unverified.
 
 ## [v1.0.0] - 2026-12-29
 
