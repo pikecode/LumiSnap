@@ -21,7 +21,9 @@ git diff --check
 
 1. 确认 `VERSION` 为三段语义版本号，Git 标签为同版本的 `v主版本.次版本.修订号`，并在 `CHANGELOG.md` 中添加对应的 `## [vX.Y.Z]` 章节。发布当天请把该章节的「未发布」改为实际发布日期。
 2. 执行 `./scripts/bundle.sh --universal --dmg`，检查 `dist/` 中的 `.dmg` 与 `.sha256` 校验结果，并运行 `lipo dist/LumiSnap.app/Contents/MacOS/LumiSnap -verify_arch arm64 x86_64`。
-3. 在真实多屏桌面环境核验辅助功能权限提示、拖拽贴边、自定义网格、修饰键移缩与工作区恢复后再推送发版标签。
+3. 按[真机回归清单](docs/HANDOFF.md#真机回归清单)验证双屏交互。推送 `main` 后，核对[各平台 CI](.github/workflows/ci.yml)在目标提交上的测试和 Release 构建结果。
+4. 确认[签名与公证](#签名与公证)配置可用、远端没有同名标签或发行版。正式发布时在已验证的提交上创建并推送带注释的版本标签，这会触发[发布工作流](.github/workflows/release.yml)。手动运行该工作流也会尝试发布。
+5. 从 GitHub Release 下载最终 DMG 和同名校验文件，在下载目录执行 `shasum -a 256 -c LumiSnap-x.y.z-universal.dmg.sha256`，将 `x.y.z` 换成发布版本。公证票据装订会改变映像，校验值以最终附件为准。
 
 ## 签名与公证
 

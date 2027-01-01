@@ -17,7 +17,7 @@
 | 系统要求 | macOS 14.0+（Universal Binary：`arm64` + `x86_64`） |
 | 技术栈 | 纯 Swift 5.10 + 原生 AppKit + Accessibility (`AXUIElement`) + `CGEventTap` + Carbon `RegisterEventHotKey` + `SMAppService`（**零第三方依赖**） |
 | 目标体积 | Release `.dmg` ≈ 2–3 MB，常驻内存极低 |
-| 开发/实测环境 | macOS 15.8.3，双 4K Retina 外接屏布局：`Screen 0 (0, 0, 2048×1152 @2x)` + `Screen 1 (-2048, 0, 2048×1152 @2x)`（**特别注意左侧负坐标与多屏跨屏场景**） |
+| 多屏设计参考 | 双 4K Retina 外接屏布局 `Screen 0 (0, 0, 2048×1152 @2x)` + `Screen 1 (-2048, 0, 2048×1152 @2x)`。重点验证左侧负坐标与跨屏移动。本轮测试环境和结果见[开发交接](HANDOFF.md) |
 
 ---
 
