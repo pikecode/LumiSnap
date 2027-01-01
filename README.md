@@ -1,10 +1,10 @@
-# LumiSnap
+# LumiSnap · 免费开源的 Mac 分屏与窗口管理工具
 
-**免费开源的 Mac 窗口管理工具。用快捷键分屏，保存常用的桌面布局，切换任务后再一键恢复。**
+**用快捷键把两个窗口排成 1∶2，把整套桌面存成工作区。临时放大窗口后，点一下就能恢复布局。**
 
 [English README](README_EN.md) · [下载正式版](https://github.com/pikecode/LumiSnap/releases/latest) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全反馈](SECURITY.md)
 
-LumiSnap 常驻菜单栏，使用 Swift 和 AppKit 开发，支持 macOS 14 及以上版本、Apple Silicon 和 Intel Mac。窗口排版在本机完成，无需账号，也没有第三方运行依赖。
+LumiSnap 是 PikeCode 用 Swift 和 AppKit 开发的 macOS 菜单栏应用。它支持拖拽贴边、快捷键分屏、自定义网格和多显示器工作区。适用于 macOS 14 及以上的 Apple Silicon 和 Intel Mac。窗口排版在本机完成，无需账号，也没有第三方运行依赖。
 
 ## 一分钟搭好写作工作区
 
@@ -121,3 +121,9 @@ Sources/
 ## 开源协议
 
 基于 [MIT License](LICENSE) 开源。
+
+## PikeCode 的其他 Mac 工具
+
+- [LumiShot](https://github.com/pikecode/LumiShot) · 截图、标注、文字识别与录屏
+- [LumiBar](https://github.com/pikecode/LumiBar) · 整理和搜索菜单栏图标
+- [LumiRest](https://github.com/pikecode/LumiRest) · 定时休息与远眺提醒

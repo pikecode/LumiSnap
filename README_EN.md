@@ -1,10 +1,10 @@
-# LumiSnap
+# LumiSnap · Free, open-source window manager for macOS
 
-**A free, open-source Mac window manager. Tile windows with shortcuts, save a layout, and restore it when you switch tasks.**
+**Tile two windows in a 1∶2 split using keyboard shortcuts. Save the entire workspace and restore it with one click.**
 
 [简体中文](README.md) · [Download the latest release](https://github.com/pikecode/LumiSnap/releases/latest) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-LumiSnap runs in the menu bar on Apple Silicon and Intel Macs with macOS 14 or later. Built with Swift and AppKit, it arranges windows locally and requires no account or third-party runtime dependencies.
+LumiSnap is a Mac menu bar app by PikeCode, built with Swift and AppKit. Snap windows to screen edges, create custom grids and restore layouts across displays. It runs locally on Apple Silicon and Intel Macs with macOS 14 or later, with no account or third-party runtime dependencies.
 
 ## Save a writing workspace
 
@@ -92,3 +92,9 @@ All shortcuts can be customized, cleared, or reset in **Settings → Shortcuts**
 ## License
 
 Released under the [MIT License](LICENSE).
+
+## More Mac utilities by PikeCode
+
+- [LumiShot](https://github.com/pikecode/LumiShot) · Screen capture, annotation, OCR and recording
+- [LumiBar](https://github.com/pikecode/LumiBar) · Menu bar organization and search
+- [LumiRest](https://github.com/pikecode/LumiRest) · Break timers and reminders
