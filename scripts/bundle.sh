@@ -27,7 +27,7 @@ for arg in "$@"; do
     -h|--help)
       echo "Usage: $0 [--universal] [--dmg] [--install] [--notarize]"
       echo "  --universal  Build Universal Binary (Apple Silicon arm64 + Intel x86_64)"
-      echo "  --dmg        Create a local .dmg disk image in dist/"
+      echo "  --dmg        Create a .dmg disk image in dist/"
       echo "  --install    Install LumiSnap.app to /Applications/"
       echo "  --notarize   Sign and notarize a DMG with Developer ID and NOTARY_PROFILE"
       exit 0
@@ -139,7 +139,7 @@ if [[ "$NOTARIZE" == true ]]; then
   codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
   details="$(codesign -dv --verbose=4 "$APP_BUNDLE" 2>&1)"
   if [[ "$details" != *"Authority=Developer ID Application:"* ]]; then
-    echo "Error: Distribution requires a Developer ID Application certificate." >&2
+    echo "Error: Notarization requires a Developer ID Application certificate." >&2
     exit 1
   fi
 elif [[ -n "$SIGN_IDENTITY" && "$SIGN_IDENTITY" != "-" ]]; then
@@ -174,13 +174,17 @@ if [[ "$CREATE_DMG" == "true" ]]; then
   ln -s /Applications "$DMG_STAGE/Applications"
 
   cat > "$DMG_STAGE/安装说明.txt" <<'TXT'
-LumiSnap 安装说明
-=================
+LumiSnap · macOS 14+ · Apple Silicon & Intel
 
-1. 将 LumiSnap.app 拖入右侧的 Applications（应用程序）文件夹。
-2. 首次打开前请核对来源和 SHA-256 校验值。若提示已损坏，请停止安装，重新下载或从源码构建。
-3. 打开后点击顶部菜单栏的分屏图标，或直接拖拽窗口贴边 / 使用 ⌃⌥← → ↑ ↓ 快捷键快速分屏！
-4. 首次使用时，请在「系统设置 → 隐私与安全性 → 辅助功能」中勾选 LumiSnap。
+1. 请先核对下载来源和 SHA-256 校验值，再将 LumiSnap.app 拖入 Applications。
+2. 首次打开时，未经 Apple 公证的版本可能被拦截。仅在确认来源可信且校验通过后，按 Apple 的安全指引操作。若提示已损坏或含恶意软件，请停止安装。
+3. 在「系统设置 → 隐私与安全性 → 辅助功能」中允许 LumiSnap 控制窗口。点击菜单栏分屏图标，或使用 ⌃⌥ 加方向键分屏。
+https://support.apple.com/zh-cn/102445
+
+1. Check the download source and SHA-256, then drag LumiSnap.app to Applications.
+2. macOS may block a build that has not been notarized. Follow Apple's guidance only if you trust the source and the checksum matches. Stop if macOS reports damage or malware.
+3. Allow LumiSnap in System Settings → Privacy & Security → Accessibility to manage windows. Use the menu bar icon or Control + Option + an arrow key to snap a window.
+https://support.apple.com/en-us/102445
 TXT
 
   for attempt in 1 2 3; do

@@ -32,8 +32,13 @@ jobs:
       - name: Resolve release version & tag
         id: ver
         env:
+          SIGNING: ${{ vars.LUMISNAP_SIGNING }}
           INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
+          case "${SIGNING:-adhoc}" in
+            adhoc|notarized) echo "signing=${SIGNING:-adhoc}" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Set LUMISNAP_SIGNING to adhoc or notarized"; exit 1 ;;
+          esac
           FILE_VER="$(tr -d '[:space:]' < VERSION)"
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             TAG="${INPUT_TAG:-v${FILE_VER}}"
@@ -56,7 +61,15 @@ jobs:
       - name: Run full test suite
         run: swift test
 
+      - name: Build ad-hoc Universal DMG
+        if: steps.ver.outputs.signing == 'adhoc'
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+          CODESIGN_IDENTITY: "-"
+        run: ./scripts/bundle.sh --universal --dmg
+
       - name: Sign and notarize Universal DMG
+        if: steps.ver.outputs.signing == 'notarized'
         env:
           APP_VERSION: ${{ steps.ver.outputs.version }}
           DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
@@ -68,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           for key in DEVELOPER_ID_P12_BASE64 DEVELOPER_ID_P12_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD; do
-            if [[ -z "${!key}" ]]; then
+            if [[ -z "${!key:-}" ]]; then
               echo "::error::Missing release secret $key"
               exit 1
             fi
@@ -96,15 +109,29 @@ jobs:
           unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD DEVELOPER_ID_P12_PASSWORD DEVELOPER_ID_P12_BASE64 password
           umask 022
           ./scripts/bundle.sh --universal --notarize
-          lipo dist/LumiSnap.app/Contents/MacOS/LumiSnap -verify_arch arm64 x86_64
+
+      - name: Verify Universal DMG
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+          SIGNING: ${{ steps.ver.outputs.signing }}
+        run: |
+          set -euo pipefail
+          app=dist/LumiSnap.app
+          lipo "$app/Contents/MacOS/LumiSnap" -verify_arch arm64 x86_64
+          codesign --verify --all-architectures --deep --strict "$app"
+          if [[ "$SIGNING" == adhoc ]]; then
+            codesign -dv "$app" 2>&1 | grep '^Signature=adhoc$'
+          fi
+          hdiutil verify "dist/LumiSnap-${APP_VERSION}-universal.dmg"
 
       - name: Publish GitHub Release
         env:
+          SIGNING: ${{ steps.ver.outputs.signing }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.ver.outputs.tag }}
           APP_VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          DMG_FILE="$(ls dist/LumiSnap-${APP_VERSION}-universal.dmg | head -n 1)"
+          DMG_FILE="dist/LumiSnap-${APP_VERSION}-universal.dmg"
           SHA_FILE="${DMG_FILE}.sha256"
 
           (cd dist && shasum -a 256 -c "$(basename "$SHA_FILE")")
@@ -118,17 +145,24 @@ jobs:
             exit 1
           fi
 
+          if [[ "$SIGNING" == notarized ]]; then
+            SIGNING_NOTE="已使用 Developer ID 签名并通过 Apple 公证。 / Signed with Developer ID and notarized by Apple."
+          else
+            SIGNING_NOTE="应用采用临时签名，未经 Apple 公证。 / Ad-hoc signed, not notarized by Apple."
+          fi
           INSTALL_FOOTER=$(cat <<'EOF'
 
           ---
-          ### 安装说明（Apple Silicon & Intel 通用，需 macOS 14.0+）
-          1. 下载下方 `universal.dmg`（附 `.sha256` 校验文件），打开后将 `LumiSnap.app` 拖入 `Applications` 文件夹。
-          2. 安装前请核对来源和 SHA-256 校验值。若提示已损坏，请停止安装，重新下载或从源码构建。
-          3. 首次使用时，请在「系统设置 → 隐私与安全性 → 辅助功能」中打开 **LumiSnap** 开关即可立即生效。
+          ### macOS 14+ · Apple Silicon & Intel
+          下载 DMG 和同名 .sha256 文件，在下载目录运行下方命令。校验通过后，将 LumiSnap.app 拖入 Applications。首次使用需要授予辅助功能权限。
+
+          Download both files and run the command below in the download folder. After verification, drag LumiSnap.app to Applications and grant Accessibility access.
+
+          [首次打开与安全提示](https://github.com/pikecode/LumiSnap/blob/main/README.md#安装与首次使用) · [First launch and security](https://github.com/pikecode/LumiSnap/blob/main/README_EN.md#installation)
           EOF
           )
 
-          NOTES="## LumiSnap $TAG 更新内容"$'\n'"$CHANGELOG_SECTION"$'\n'"$INSTALL_FOOTER"
+          NOTES="## LumiSnap $TAG 更新内容"$'\n'"$SIGNING_NOTE"$'\n'"$CHANGELOG_SECTION"$'\n'"$INSTALL_FOOTER"$'\n\n'"    shasum -a 256 -c $(basename "$SHA_FILE")"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::该版本已发布，保留已有安装包及校验文件"
             exit 1

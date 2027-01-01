@@ -36,18 +36,26 @@ Workspaces store app and display assignments and window geometry. Each app manag
 
 ### Option 1: Download Universal DMG (Recommended)
 
-Download the latest `LumiSnap-x.y.z-universal.dmg` (Apple Silicon `arm64` + Intel `x86_64`, requires **macOS 14.0+**) and `.sha256` from [GitHub Releases](https://github.com/pikecode/LumiSnap/releases):
+Download the matching `.dmg` and `.dmg.sha256` files from [GitHub Releases](https://github.com/pikecode/LumiSnap/releases). The universal build runs on Apple Silicon and Intel Macs with macOS 14 or later. In the download folder, substitute your version in this command.
 
 ```bash
-# Example for v1.0.0. Use the version you downloaded.
-shasum -a 256 -c LumiSnap-1.0.0-universal.dmg.sha256
+shasum -a 256 -c LumiSnap-1.0.1-universal.dmg.sha256
 ```
 
-1. Open the DMG and drag `LumiSnap.app` into `Applications`.
-2. Launch LumiSnap and look for the split-window icon in the menu bar.
-3. Grant Accessibility access in **System Settings → Privacy & Security → Accessibility**. Drag-to-snap and modifier move/resize activate automatically once granted.
+1. After you see `OK`, open the DMG, drag `LumiSnap.app` to Applications, and launch it from there.
+2. Check the signing status in the release notes. Apple has not notarized ad-hoc builds, so macOS may block the first launch. Only if you trust the source and the checksum matches, follow [Apple’s guidance](https://support.apple.com/en-us/102445) to select **Open Anyway** under **System Settings → Privacy & Security**. Stop if the checksum fails or macOS reports damage or malware.
+3. Allow LumiSnap to manage windows in **System Settings → Privacy & Security → Accessibility**. You may need to grant access again after updating an ad-hoc build. Use the menu bar icon to open settings.
 
-### Option 2: Build from Source
+### Option 2: Homebrew
+
+The [official tap](https://github.com/pikecode/homebrew-tap) tracks stable releases. Check your installed version first if you already have a newer local build. The same first-launch checks and Accessibility permission apply.
+
+```bash
+brew tap pikecode/tap
+brew install --cask pikecode/tap/lumisnap
+```
+
+### Option 3: Build from Source
 
 Requires macOS 14+ and Xcode 15.3+ (Swift 5.10+):
 

@@ -9,4 +9,4 @@
 
 LumiSnap 通过辅助功能 API 读取和调整窗口几何信息。系统窗口编号不可用时，应用可使用窗口标题作为内存中的备用标识。工作区以应用标识、显示器和相对位置等规则保存在本机。macOS 15 及以上版本还会只读检查系统平铺偏好。应用不上传窗口内容或配置。用户主动检查更新时会访问 GitHub Releases API。
 
-请从 [GitHub Releases](https://github.com/pikecode/LumiSnap/releases) 获取安装包并核对校验值。本地测试包可能采用临时签名，重新构建后可能需要重新授予辅助功能权限。遇到签名异常或系统安全提示时，先核实安装包来源。
+请从 [GitHub Releases](https://github.com/pikecode/LumiSnap/releases) 获取安装包并核对校验值。默认发行版使用临时签名，未经 Apple 公证，更新后可能需要重新授予辅助功能权限。请以对应版本的发行说明为准。SHA-256 用于核对文件完整性，临时签名无法验证发布者身份。如果校验失败、提示已损坏或检测到恶意软件，请停止安装。详见 [Apple 安全指引](https://support.apple.com/zh-cn/102445)。

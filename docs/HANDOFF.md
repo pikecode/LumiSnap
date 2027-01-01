@@ -11,7 +11,7 @@
 | 构建环境 | macOS 14+、Xcode 15.3+、Swift 5.10+，零第三方依赖 |
 | 本地验证 | macOS 15.7.3、Xcode 26.3、Swift 6.2.4。原生 arm64 和 Rosetta x86_64 各通过 41 项 XCTest |
 | 持续集成 | [CI 运行记录](https://github.com/pikecode/LumiSnap/actions/workflows/ci.yml)覆盖 macOS 15、15 Intel 和 26。请按提交核对结果 |
-| 待验证 | 双屏交互、macOS 14 和 26 真机、Intel 真机、Developer ID 签名及 Apple 公证 |
+| 待验证 | 双屏交互、macOS 14 和 26 真机、Intel 真机。可选的 Developer ID 签名与公证流程尚未实测 |
 
 ### v1.0.1 本地验收
 
@@ -93,7 +93,7 @@ LumiSnap/
 ├── README.md / README_EN.md / CONTRIBUTING.md / SECURITY.md / LICENSE
 ├── .github/workflows/
 │   ├── ci.yml                                # main push/PR: swift test + release build
-│   └── release.yml                           # tag v*: 版本校验、测试、签名公证、校验和、GitHub Release
+│   └── release.yml                           # tag v*: 版本校验、测试、临时签名或 Developer ID 签名及公证、校验和、GitHub Release
 ├── scripts/
 │   ├── bundle.sh                             # --universal / --dmg / --install / --notarize
 │   └── generate_icon.swift                   # 程序化生成 AppIcon.icns（蓝青渐变分屏图标）
@@ -146,7 +146,7 @@ LumiSnap/
    - **UI 视觉复核**：凡改动 `SettingsWindow.swift`，务必用 `LUMISNAP_RENDER_SNAPSHOTS_DIR=/tmp/lumisnap-ui swift test` 渲染浅色/深色 PNG 肉眼复核后再交付。
 4. **测试与发版规范**：
    - 新增偏好设置单测必须使用隔离 `UserDefaults(suiteName:)` 并 `defer { removePersistentDomain }`。
-   - 推送主分支会触发 CI。发布前按[贡献指南](../CONTRIBUTING.md#发布检查)完成真机检查、签名配置和版本核对，再推送带注释的版本标签。普通 `--dmg` 构建仅供本地测试。
+   - 推送主分支会触发 CI。发布前按[贡献指南](../CONTRIBUTING.md#发布检查)完成真机检查、签名配置和版本核对，再推送带注释的版本标签。默认用 `CODESIGN_IDENTITY=-` 构建临时签名版。仅当仓库变量 `LUMISNAP_SIGNING=notarized` 时才要求 Developer ID 和 Apple 公证。
 
 ## 5. v1.1 候选方向
 

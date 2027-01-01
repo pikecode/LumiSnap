@@ -9,7 +9,7 @@ All notable changes to **LumiSnap** are documented in this file.
 - 更新应用与菜单栏图标，修复 macOS 14 四角分屏图标缺失的问题。
 - 跨屏拖动经过两块屏幕的公共边界时，停留 150 毫秒才触发预览和吸附。外边缘仍即时响应。
 - macOS 15 及以上可从菜单栏检查系统平铺手势，按需暂停 LumiSnap 拖拽吸附或前往系统设置。
-- CI 增加 macOS 15 Intel 和 macOS 26 测试。正式发布流程新增 Developer ID 签名、Apple 公证和 Gatekeeper 检查，校验值基于最终 DMG 生成。
+- CI 增加 macOS 15 Intel 和 macOS 26 测试。默认发布临时签名版，发行说明标明公证状态。可选用 Developer ID 签名、Apple 公证与 Gatekeeper 检查。SHA-256 基于最终 DMG 生成。
 
 ## [v1.0.0] - 2026-12-29
 

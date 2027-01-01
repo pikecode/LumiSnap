@@ -86,7 +86,7 @@ LumiSnap/
 ├── CONTRIBUTING.md / SECURITY.md
 ├── .github/workflows/
 │   ├── ci.yml                         # swift test + release build
-│   └── release.yml                    # tag v* 构建、签名、公证并发布 Universal DMG 和 SHA-256
+│   └── release.yml                    # tag v* 构建、签名、可选公证并发布 Universal DMG 和 SHA-256
 ├── scripts/
 │   ├── bundle.sh                      # --universal / --dmg / --install / --notarize
 │   └── generate_icon.swift            # 程序化绘制高质感 AppIcon.icns

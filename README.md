@@ -36,18 +36,26 @@ LumiSnap 是 PikeCode 用 Swift 和 AppKit 开发的 macOS 菜单栏应用。它
 
 ### 方式一：下载 DMG 安装包（推荐）
 
-前往 [GitHub Releases](https://github.com/pikecode/LumiSnap/releases) 下载最新 `LumiSnap-x.y.z-universal.dmg`（同时支持 Apple Silicon `arm64` 与 Intel `x86_64`，需 **macOS 14.0+**）及同名 `.sha256` 校验文件：
+从 [GitHub Releases](https://github.com/pikecode/LumiSnap/releases) 下载同一版本的 `.dmg` 和 `.dmg.sha256` 文件。安装包支持 macOS 14 及以上的 Apple Silicon 和 Intel Mac。在下载目录打开终端，按版本号替换下面的文件名。
 
 ```bash
-# 以 v1.0.0 为例，请换成所下载的版本号
-shasum -a 256 -c LumiSnap-1.0.0-universal.dmg.sha256
+shasum -a 256 -c LumiSnap-1.0.1-universal.dmg.sha256
 ```
 
-1. 打开 DMG，将 `LumiSnap.app` 拖入右侧 `Applications`（应用程序）文件夹。
-2. 启动后点击顶部菜单栏的分屏图标打开菜单或偏好设置。
-3. 首次使用时，在「**系统设置 → 隐私与安全性 → 辅助功能**」中打开 **LumiSnap** 开关，授权后拖拽吸附与修饰键移缩会自动激活。
+1. 看到 `OK` 后打开 DMG，将 `LumiSnap.app` 拖入「应用程序」，从那里启动。
+2. 发行说明会标明签名方式。临时签名版未经 Apple 公证，首次打开时 macOS 可能会拦截。仅在确认来源可信且校验通过后，按 [Apple 安全指引](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」中选择「仍要打开」。如果校验失败、提示已损坏或检测到恶意软件，请停止安装。
+3. 在「系统设置 → 隐私与安全性 → 辅助功能」中允许 LumiSnap 控制窗口。更新临时签名版后可能需要重新授权。点击菜单栏的分屏图标即可打开设置。
 
-### 方式二：从源码构建安装
+### 方式二：Homebrew
+
+[官方 Tap](https://github.com/pikecode/homebrew-tap) 提供已发布的稳定版。已手动安装的用户请先核对版本，避免覆盖更新的本地构建。首次打开时的安全检查和辅助功能授权与 DMG 安装相同。
+
+```bash
+brew tap pikecode/tap
+brew install --cask pikecode/tap/lumisnap
+```
+
+### 方式三：从源码构建安装
 
 需要 macOS 14+ 与 Xcode 15.3+（Swift 5.10+）：
 
